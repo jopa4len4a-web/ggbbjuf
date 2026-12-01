@@ -13,6 +13,7 @@ from app.core import Core
 from app.db import DB
 from app.deposits import Deposits
 from app.telegram import BotAPI
+from app.wallet import Wallet
 from app.web import create_app
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -34,6 +35,8 @@ def build():
         sys.exit("Не задан BOT_TOKEN")
     core = Core(DB(cfg.data_dir / "twaraga.db"), cfg)
     account = Account(cfg)
+    account.sweep_on = lambda: core.settings()["sweep_on"] == "1"
+    wallet = Wallet(cfg)
     deposits = Deposits(core, account)
     bot = Bot(BotAPI(cfg.bot_token), core, deposits)
     core.notifier = bot
@@ -56,7 +59,7 @@ def build():
             await asyncio.gather(*tasks, return_exceptions=True)
             await account.stop()
 
-    return cfg, create_app(core, deposits, account, lifespan, bot)
+    return cfg, create_app(core, deposits, account, lifespan, bot, wallet)
 
 
 if __name__ == "__main__":

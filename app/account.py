@@ -27,6 +27,7 @@ class Account:
         self._pending = None
         self._lock = asyncio.Lock()
         self._quiet_until = {}
+        self.sweep_on = lambda: True  # main.py подставляет настройку из админки
 
     # ---------- сессия ----------
     def _load(self):
@@ -161,20 +162,50 @@ class Account:
                 raise AccountError(f"@{bot_username} не является ботом")
             on_sent()
             sent = await self.client.send_message(entity, f"/start {code}")
-            loop = asyncio.get_running_loop()
-            end = loop.time() + self.REPLY_TIMEOUT
-            last = ""
-            while loop.time() < end:
-                await asyncio.sleep(1.5)
-                messages = await self.client.get_messages(entity, min_id=sent.id, limit=10)
-                for message in sorted(messages, key=lambda m: m.id):
-                    if message.out:
-                        continue
-                    text = message.raw_text or ""
-                    result = parse_reply(text)
-                    if result:
-                        return result
-                    last = text or last
-            self._quiet_until[bot_username] = time.monotonic() + self.QUIET_AFTER_TIMEOUT
-            return Result("review", note="Бот не прислал понятного ответа, нужна проверка",
-                          reply=last[:600])
+            ids = [sent.id]
+            try:
+                loop = asyncio.get_running_loop()
+                end = loop.time() + self.REPLY_TIMEOUT
+                last = ""
+                while loop.time() < end:
+                    await asyncio.sleep(1.5)
+                    messages = await self.client.get_messages(entity, min_id=sent.id, limit=10)
+                    for message in sorted(messages, key=lambda m: m.id):
+                        if message.out:
+                            continue
+                        if message.id not in ids:
+                            ids.append(message.id)
+                        text = message.raw_text or ""
+                        result = parse_reply(text)
+                        if result:
+                            return result
+                        last = text or last
+                self._quiet_until[bot_username] = time.monotonic() + self.QUIET_AFTER_TIMEOUT
+                return Result("review", note="Бот не прислал понятного ответа, нужна проверка",
+                              reply=last[:600])
+            finally:  # результат уже разобран и записан в базу, на самом аккаунте переписку убираем
+                if self.sweep_on():
+                    await self._sweep(entity, ids)
+
+    async def _sweep(self, entity, ids):
+        try:
+            await self.client.delete_messages(entity, ids, revoke=True)
+        except Exception:
+            log.exception("Не удалось удалить сообщения на аккаунте")
+
+    async def clean_bots(self, usernames):
+        """Удаляет историю переписки аккаунта с ботами. Возвращает число удалённых сообщений."""
+        async with self._lock:
+            if not self.ready:
+                raise AccountError("Аккаунт не подключён")
+            total = 0
+            for name in usernames:
+                try:
+                    entity = await self.client.get_entity(name)
+                    ids = [m.id async for m in self.client.iter_messages(entity, limit=1000)]
+                    if ids:
+                        await self.client.delete_messages(entity, ids, revoke=True)
+                        total += len(ids)
+                except Exception:
+                    log.exception("Очистка чата с @%s", name)
+            return total
