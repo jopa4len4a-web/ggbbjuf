@@ -34,6 +34,8 @@ class Config:
     api_id: int
     api_hash: str
     session_string: str
+    cryptopay_token: str = ""
+    xrocket_token: str = ""
 
 
 def load() -> Config:
@@ -48,4 +50,6 @@ def load() -> Config:
         api_id=int(_env("TELEGRAM_API_ID", default="0")),
         api_hash=_env("TELEGRAM_API_HASH"),
         session_string=_env("SESSION_STRING"),
+        cryptopay_token=_env("CRYPTOPAY_TOKEN", "CRYPTO_PAY_TOKEN"),
+        xrocket_token=_env("XROCKET_TOKEN", "XROCKET_PAY_TOKEN"),
     )
