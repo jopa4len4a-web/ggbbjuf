@@ -378,6 +378,9 @@ class Bot:
         await self._final(order, f"✖️ <b>Заявка #{order_id} отменена</b>\n\nНа баланс возвращено "
                                  f"<b>{money.fmt(order['refunded'])} $</b>.", (actor,))
 
+    async def debt_set(self, user_id):
+        await self.send(user_id, "⚠️ У вас есть долг, с вами скоро свяжутся по поводу него.")
+
     async def balance_changed(self, user_id, delta, reason):
         sign = "+" if delta > 0 else ""
         await self.send(user_id, f"Баланс изменён: <b>{sign}{money.fmt(delta)} $</b>\n{esc(reason)}")
@@ -528,7 +531,8 @@ class Bot:
         sub = self.core.settings()["sub_enabled"] == "1" and self.core.plans()
         return keyboard([self.app_button("🚀 Открыть TwaragaSwap")], row,
                         [button("👤 Профиль", "prof"), button("🏆 Топ месяца", "top")],
-                        [button("📖 Как это работает", "help")],
+                        [button("📖 Как это работает", "help"),
+                         button("🛟 Поддержка", url="https://t.me/" + self.core.settings()["support_user"])],
                         [button("⭐ Подписка на курс", "subs", "primary")] if sub else [])
 
     async def welcome(self, uid):
