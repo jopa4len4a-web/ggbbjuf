@@ -1,92 +1,156 @@
-"""Баланс и чеки через официальные API CryptoBot (Crypto Pay) и xRocket Pay.
+"""Баланс и чеки через Telegram-аккаунт: он сам пишет @send и @xrocket, как человек.
 
-Токены берутся только из переменных окружения хостинга и нигде не хранятся и не показываются.
+Никаких токенов и внешних API. Ответы ботов показываются как есть, ничего не угадывается.
 """
 import asyncio
 import logging
+import re
 
-import requests
-
-from . import money
+from .cheques import parse_link
 from .errors import Err
 
 log = logging.getLogger("wallet")
 TITLES = {"cryptobot": "CryptoBot", "xrocket": "xRocket"}
-CRYPTOPAY = "https://pay.crypt.bot/api/"
-XROCKET = "https://pay.xrocket.tg/"
+BOT_NAME = {"cryptobot": "send", "xrocket": "xrocket"}
+WAIT = 15
 ASSET = "USDT"
 
+AMOUNT_ASK = re.compile(r"сумм|amount|введите|enter", re.I)
+CHEQUE_BTN = re.compile(r"чек|cheque|check", re.I)
+CONFIRM_BTN = re.compile(r"создать|create|подтверд|confirm|далее|next|continue|выпустить", re.I)
+ASSET_BTN = re.compile(rf"\b{ASSET}\b", re.I)
 
-def _http(method, url, headers, payload):
-    return requests.request(method, url, headers=headers, json=payload, timeout=20).json()
+
+def _buttons(message):
+    return [b for row in (getattr(message, "buttons", None) or []) for b in row]
+
+
+def _link_url(message):
+    text = message.raw_text or ""
+    match = re.search(r"https?://t\.me/\S+", text)
+    if match and parse_link(match.group(0)):
+        return match.group(0).rstrip(".,)")
+    for button in _buttons(message):
+        url = getattr(button, "url", "") or ""
+        if parse_link(url):
+            return url
+    return ""
 
 
 class Wallet:
-    def __init__(self, config, http=_http):
-        self.tokens = {"cryptobot": config.cryptopay_token, "xrocket": config.xrocket_token}
-        self.http = http
+    def __init__(self, account):
+        self.account = account
 
     def configured(self):
-        return {name: bool(token) for name, token in self.tokens.items()}
+        ready = bool(self.account.ready)
+        return {name: ready for name in TITLES}
 
-    async def _call(self, provider, method, url, payload=None):
-        token = self.tokens[provider]
-        if not token:
-            raise Err(f"Токен {TITLES[provider]} не задан в переменных хостинга")
-        header = {"Crypto-Pay-API-Token": token} if provider == "cryptobot" else {"Rocket-Pay-Key": token}
-        try:
-            return await asyncio.to_thread(self.http, method, url, header, payload)
-        except (requests.RequestException, ValueError) as exc:
-            raise Err(f"Нет связи с {TITLES[provider]}: " + str(exc).replace(token, "***")[:120]) from None
+    # ---------- общение с ботом ----------
+    async def _newest(self, entity):
+        messages = await self.account.client.get_messages(entity, limit=6)
+        incoming = [m for m in messages if not m.out]
+        return incoming[0] if incoming else None
 
     @staticmethod
-    def _error(data):
-        error = data.get("error")
-        if isinstance(error, dict):
-            error = error.get("name") or error.get("code")
-        return str(error or data.get("message") or data.get("errors") or "неизвестная ошибка")[:150]
+    def _sig(message):
+        return (message.id, message.raw_text, getattr(message, "edit_date", None)) if message else None
 
+    async def _act(self, entity, ids, action):
+        """Выполняет действие и ждёт нового или изменённого сообщения бота."""
+        before = self._sig(await self._newest(entity))
+        sent = await action()
+        if sent is not None and getattr(sent, "id", None):
+            ids.add(sent.id)
+        loop = asyncio.get_running_loop()
+        end = loop.time() + WAIT
+        while loop.time() < end:
+            await asyncio.sleep(1.2)
+            message = await self._newest(entity)
+            if message and self._sig(message) != before:
+                ids.add(message.id)
+                return message
+        raise Err("Бот не ответил за %d сек. Откройте чат с ним на аккаунте и проверьте вручную" % WAIT)
+
+    async def _session(self, provider, work):
+        account = self.account
+        async with account._lock:
+            if not account.ready:
+                raise Err("Аккаунт не подключён: подключите его на вкладке «Аккаунт»")
+            entity = await account.client.get_entity(BOT_NAME[provider])
+            ids = set()
+            try:
+                return await work(entity, ids)
+            finally:
+                if account.sweep_on() and ids:
+                    await account._sweep(entity, sorted(ids))
+
+    # ---------- баланс ----------
     async def balance(self, provider):
-        """[(валюта, сумма строкой)] или бросает Err."""
-        if provider == "cryptobot":
-            data = await self._call(provider, "GET", CRYPTOPAY + "getBalance")
-            if not data.get("ok"):
-                raise Err("CryptoBot: " + self._error(data))
-            return [(row["currency_code"], str(row["available"])) for row in data["result"]]
-        data = await self._call(provider, "GET", XROCKET + "app/info")
-        if not data.get("success"):
-            raise Err("xRocket: " + self._error(data))
-        return [(row["currency"], str(row["balance"])) for row in data["data"].get("balances", [])]
+        client = self.account.client
+
+        async def work(entity, ids):
+            message = await self._act(entity, ids, lambda: client.send_message(entity, "/wallet"))
+            return (message.raw_text or "").strip()[:500]
+
+        return await self._session(provider, work)
 
     async def balances(self):
         result = []
         for provider in TITLES:
-            item = {"provider": provider, "title": TITLES[provider], "configured": bool(self.tokens[provider]),
-                    "items": [], "error": ""}
+            item = {"provider": provider, "title": TITLES[provider], "configured": bool(self.account.ready),
+                    "text": "", "error": ""}
             if item["configured"]:
                 try:
-                    item["items"] = [{"asset": a, "amount": v} for a, v in await self.balance(provider)]
+                    item["text"] = await self.balance(provider)
                 except Err as exc:
                     item["error"] = str(exc)
-                except (KeyError, TypeError, AttributeError):
-                    item["error"] = "Неожиданный ответ сервиса"
+                except Exception as exc:
+                    log.exception("Баланс %s", provider)
+                    item["error"] = "Не получилось: " + str(exc)[:120]
             result.append(item)
         return result
 
+    # ---------- чек ----------
     async def create_cheque(self, provider, cents):
-        """Ссылка на одноразовый чек USDT на указанную сумму."""
-        amount = money.fmt(cents).replace(" ", "").replace(",", ".")
-        try:
-            if provider == "cryptobot":
-                data = await self._call(provider, "POST", CRYPTOPAY + "createCheck", {"asset": ASSET, "amount": amount})
-                if data.get("ok"):
-                    return data["result"]["bot_check_url"]
-            else:
-                data = await self._call(provider, "POST", XROCKET + "multi-cheque", {
-                    "currency": ASSET, "chequePerUser": float(amount), "usersNumber": 1, "refProgram": 0,
-                    "description": "", "sendNotifications": False})
-                if data.get("success"):
-                    return data["data"]["link"]
-        except (KeyError, TypeError, AttributeError):
-            raise Err("Неожиданный ответ сервиса: проверьте баланс, чек мог создаться") from None
-        raise Err(f"{TITLES[provider]}: " + self._error(data))
+        """Ссылка на одноразовый чек USDT. Двигается по кнопкам бота, как человек."""
+        amount = f"{cents / 100:.2f}".rstrip("0").rstrip(".")
+        client = self.account.client
+
+        async def work(entity, ids):
+            message = await self._act(entity, ids, lambda: client.send_message(entity, "/wallet"))
+            done = set()
+            for _ in range(8):
+                url = _link_url(message)
+                if url:
+                    return url
+                text = message.raw_text or ""
+                buttons = _buttons(message)
+                pick = None
+                if "amount" not in done and AMOUNT_ASK.search(text) and not buttons_like(buttons, ASSET_BTN, done):
+                    done.add("amount")
+                    message = await self._act(entity, ids, lambda: client.send_message(entity, amount))
+                    continue
+                for key, pattern in (("asset", ASSET_BTN), ("confirm", CONFIRM_BTN), ("cheque", CHEQUE_BTN)):
+                    pick = buttons_like(buttons, pattern, done, key)
+                    if pick:
+                        done.add(key)
+                        break
+                if not pick:
+                    break
+                message = await self._act(entity, ids, pick.click)
+            raise Err(f"{TITLES[provider]}: не дошли до ссылки на чек. Последний ответ бота: "
+                      + (message.raw_text or "—")[:200])
+
+        return await self._session(provider, work)
+
+
+def buttons_like(buttons, pattern, done, key=None):
+    """Первая кнопка, подходящая под шаблон, если этот шаг ещё не делали."""
+    if key is not None and key in done:
+        return None
+    for button in buttons:
+        if getattr(button, "url", None):
+            continue
+        if pattern.search(getattr(button, "text", "") or ""):
+            return button
+    return None

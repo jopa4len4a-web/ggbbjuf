@@ -36,7 +36,7 @@ def build():
     core = Core(DB(cfg.data_dir / "twaraga.db"), cfg)
     account = Account(cfg)
     account.sweep_on = lambda: core.settings()["sweep_on"] == "1"
-    wallet = Wallet(cfg)
+    wallet = Wallet(account)
     deposits = Deposits(core, account)
     bot = Bot(BotAPI(cfg.bot_token), core, deposits)
     core.notifier = bot
