@@ -129,3 +129,7 @@ button.plan{display:flex;justify-content:space-between;align-items:center;gap:10
 .rank.me{border:1px solid #fff}
 .grid .card .mid{overflow-wrap:anywhere}
 nav{left:8px;right:8px;gap:2px}nav button{font-size:10px;padding:8px 0;overflow:hidden}
+
+.saved{display:grid;gap:6px;margin-bottom:10px}
+.saved-row{display:flex;gap:6px}
+.saved-row .chip:first-child{flex:1;text-align:left}
