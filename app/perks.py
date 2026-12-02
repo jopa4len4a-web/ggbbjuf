@@ -25,12 +25,13 @@ def days_text(n: int) -> str:
     return f"{n} дней"
 
 
-def mask(user) -> str:
-    """Имя в топе для чужих глаз: юзернеймы клиентов не раскрываются."""
-    raw = (user.get("username") or user.get("name") or "").strip()
-    if len(raw) < 5:
-        return (raw[:1] or "•") + "•••"
-    return raw[:2] + "•••" + raw[-1]
+def nick(user) -> str:
+    return (user.get("name") or "").strip()[:40] or "Без имени"
+
+
+MAX_REQS = 3
+CHEQUE_MAX = 50_000          # один чек не больше 500 $
+CHEQUE_DAY = 200_000         # и не больше 2000 $ за сутки
 
 
 class Perks:
@@ -243,16 +244,111 @@ class Perks:
         result = {"start": start, "rows": [], "me": None, "participants": len(rows)}
         for place, row in enumerate(rows, 1):
             mine = row["user_id"] == viewer
-            if staff or mine:
-                shown = "@" + row["username"] if row["username"] else row["name"]
-            else:
-                shown = mask(row)
+            shown = nick(row)  # ник виден всем, юзернейм в скобках только администрации
+            if staff and row["username"]:
+                shown += f" (@{row['username']})"
             item = {"place": place, "name": shown, "turnover": row["turnover"], "deals": row["deals"], "me": mine}
             if mine:
                 result["me"] = item
             if place <= limit:
                 result["rows"].append(item)
         return result
+
+    # ---------- сохранённые реквизиты ----------
+    @staticmethod
+    def clean_req(phone, bank, fio):
+        digits = re.sub(r"[\s()\-]", "", str(phone or ""))
+        if not re.fullmatch(r"\+?\d{10,15}", digits):
+            raise Err("Укажите номер телефона: 10–15 цифр")
+        bank = " ".join(str(bank or "").split())
+        if not 2 <= len(bank) <= 60:
+            raise Err("Укажите банк")
+        fio = " ".join(str(fio or "").split())
+        if not 5 <= len(fio) <= 100 or len(fio.split()) < 2 or re.search(r"\d", fio):
+            raise Err("Укажите ФИО полностью (минимум имя и фамилия)")
+        return digits, bank, fio
+
+    def requisites(self, user_id):
+        return self.db.all("SELECT id,phone,bank,fio FROM saved_reqs WHERE user_id=? ORDER BY id DESC", user_id)
+
+    def save_requisite(self, user_id, phone, bank, fio):
+        digits, bank, fio = self.clean_req(phone, bank, fio)
+        for row in self.requisites(user_id):
+            if (row["phone"], row["bank"].lower(), row["fio"].lower()) == (digits, bank.lower(), fio.lower()):
+                return row["id"]
+        if len(self.requisites(user_id)) >= MAX_REQS:
+            raise Err(f"Можно хранить до {MAX_REQS} реквизитов, удалите ненужные")
+        return self.db.run("INSERT INTO saved_reqs(user_id,phone,bank,fio,created) VALUES(?,?,?,?,?)",
+                           user_id, digits, bank, fio, self.now()).lastrowid
+
+    def delete_requisite(self, user_id, req_id):
+        if self.db.run("DELETE FROM saved_reqs WHERE id=? AND user_id=?", req_id, user_id).rowcount != 1:
+            raise Err("Реквизиты не найдены")
+
+    # ---------- балансы клиентов ----------
+    def balance_of(self, actor, who):
+        self.require_owner(actor)
+        who = str(who or "").strip()
+        if who.isdigit():
+            rows = [r for r in [self.user(int(who))] if r]
+        else:
+            rows = self.db.all("SELECT * FROM users WHERE username=?", self.clean_username(who))
+        if not rows:
+            raise Err("Пользователь не найден (он должен запустить бота)")
+        if len(rows) > 1:
+            raise Err("Несколько пользователей с этим юзернеймом, укажите ID")
+        row = rows[0]
+        return {"id": row["id"], "name": nick(row), "username": row["username"] or "", "balance": row["balance"],
+                "debt": row["debt"]}
+
+    def richest(self):
+        row = self.db.one("SELECT id,name,username,balance FROM users WHERE balance>0 "
+                          "ORDER BY balance DESC, id LIMIT 1")
+        if not row:
+            return None
+        return {"id": row["id"], "name": nick(row), "username": row["username"] or "", "balance": row["balance"]}
+
+    # ---------- уголок кодера: админка, кошельки, аккаунт ----------
+    async def set_dev_admin(self, actor, on):
+        """Разработчик снимает с себя админку (или возвращает). Уголок кодера остаётся всегда."""
+        self.require_developer(actor)
+        released = []
+        with self.db.tx():
+            if not on:
+                busy = self.db.one(
+                    "SELECT 1 FROM orders o WHERE o.manager_id=? AND o.status='active' AND EXISTS("
+                    "SELECT 1 FROM payments p WHERE p.order_id=o.id AND p.status<>'void')", actor)
+                if busy:
+                    raise Err("Сначала завершите свои заявки с выплатами")
+                for order in self.db.all("SELECT id FROM orders WHERE manager_id=? AND status='active'", actor):
+                    self.db.run("UPDATE orders SET status='new', manager_id=NULL WHERE id=?", order["id"])
+                    released.append(order["id"])
+                self.db.run("DELETE FROM states WHERE user_id=?", actor)
+            self.set_setting("dev_admin", "1" if on else "0")
+        for order_id in released:
+            await self.notify("order_new", order_id)
+
+    def dev_log(self, actor, kind, text, usd=0):
+        self.db.run("INSERT INTO dev_log(actor,kind,text,usd,created) VALUES(?,?,?,?,?)",
+                    actor, kind, text[:300], usd, self.now())
+
+    async def make_cheque(self, actor, wallet, provider, amount_raw):
+        self.require_developer(actor)
+        if provider not in ("cryptobot", "xrocket"):
+            raise Err("Выберите CryptoBot или xRocket")
+        try:
+            cents = money.parse(amount_raw)
+        except ValueError as exc:
+            raise Err("Введите сумму, например 10 или 10,5") from exc
+        if not 100 <= cents <= CHEQUE_MAX:
+            raise Err(f"Сумма чека: от 1 до {money.fmt(CHEQUE_MAX)} $")
+        spent = self.db.one("SELECT COALESCE(SUM(usd),0) n FROM dev_log WHERE kind='cheque' AND created>?",
+                            self.now() - 86400)["n"]
+        if spent + cents > CHEQUE_DAY:
+            raise Err(f"Суточный лимит чеков {money.fmt(CHEQUE_DAY)} $, уже создано {money.fmt(spent)} $")
+        link = await wallet.create_cheque(provider, cents)
+        self.dev_log(actor, "cheque", f"{provider} {money.fmt(cents)} USDT", cents)
+        return link
 
     # ---------- профиль ----------
     def profile(self, user_id):
@@ -275,5 +371,5 @@ class Perks:
             "payouts": payouts, "bonus_earned": extra,
             "month_turnover": month["turnover"] if month else 0, "month_place": month["place"] if month else 0,
             "deposited": single("SELECT COALESCE(SUM(usd),0) n FROM deposits WHERE user_id=? AND status='credited'"),
-            "promos": single("SELECT COUNT(*) n FROM promo_uses WHERE user_id=?"),
+            "promos": single("SELECT COUNT(*) n FROM promo_uses WHERE promo_id=?"),
         }
