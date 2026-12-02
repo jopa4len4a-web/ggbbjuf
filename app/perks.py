@@ -371,5 +371,5 @@ class Perks:
             "payouts": payouts, "bonus_earned": extra,
             "month_turnover": month["turnover"] if month else 0, "month_place": month["place"] if month else 0,
             "deposited": single("SELECT COALESCE(SUM(usd),0) n FROM deposits WHERE user_id=? AND status='credited'"),
-            "promos": single("SELECT COUNT(*) n FROM promo_uses WHERE promo_id=?"),
+            "promos": single("SELECT COUNT(*) n FROM promo_uses WHERE user_id=?"),
         }
