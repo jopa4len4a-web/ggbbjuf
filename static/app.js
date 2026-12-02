@@ -179,17 +179,35 @@ function swapScreen() {
       h("div", { class: "between" }, h("span", { class: "rate" }, rate ? `1 $ = ${fmt(rate)} ${s.currency}` : "Курс не задан"),
         btn("＋ Пополнить", "light", () => go("deposit"))),
       +s.rate > +s.base_rate ? muted(`⭐ Ваш повышенный курс: базовый ${fmt(+s.base_rate)} + ${fmt(s.rate - s.base_rate)}`) : null),
+    debtNotice(),
     !S.open && h("div", { class: "notice" }, h("b", {}, "Обмен сейчас закрыт"), muted(S.closed_reason)),
     card(amount,
       h("div", { class: "chips" }, chip(`${fmt(min)} $`, min), chip("50 $", 5000), chip("100 $", 10000), chip("Всё", bal)),
       h("div", { class: "result" }, muted("Вы получите"), out)),
-    card(title("🏦 Куда перевести"),
+    card(title("🏦 Куда перевести"), savedChips(),
       field("phone", "Номер телефона", { type: "tel", placeholder: "+7 900 000-00-00", maxlength: 24 }),
       field("bank", "Банк", { placeholder: "Название банка", maxlength: 60 }),
       field("fio", "ФИО получателя", { placeholder: "Иванов Иван Иванович", maxlength: 100 })),
     hint, submit,
     subscriptionBlock(),
+    supportCard(),
   ];
+}
+const digitsOf = (v) => String(v || "").replace(/[^\d]/g, "");
+function savedChips() {
+  if (!S.requisites?.length) return null;
+  return h("div", { class: "saved" }, muted("Сохранённые реквизиты"), S.requisites.map((r) => h("div", { class: "saved-row" },
+    btn(`${r.bank} · …${digitsOf(r.phone).slice(-4)}`, "chip", () => { drafts.phone = r.phone; drafts.bank = r.bank; drafts.fio = r.fio; render(); }),
+    btn("✕", "chip", async () => { if (await ask(`Удалить реквизиты ${r.bank}, ${r.fio}?`)) act("req.delete", { id: r.id }, "Удалено"); }))));
+}
+function debtNotice() {
+  return S.user.debt > 0 ? h("div", { class: "notice" }, h("b", {}, "⚠️ У вас есть долг"), muted("С вами скоро свяжутся по поводу него.")) : null;
+}
+function supportCard() {
+  if (!S.support) return null;
+  const link = "https://t.me/" + S.support;
+  return card(title("🛟 Поддержка"), muted("Вопросы по обмену, чекам и заявкам"),
+    btn("Написать @" + S.support, "primary wide", () => { if (tg?.openTelegramLink) tg.openTelegramLink(link); else window.open(link, "_blank", "noopener"); }));
 }
 async function createOrder() {
   const rate = S.settings.rate, usd = parseUnits(val("usd"));
@@ -197,6 +215,10 @@ async function createOrder() {
   const ok = await ask(`Обменять ${fmt(usd)} $ → ${total} ${S.settings.currency}\n${val("bank")}, ${val("phone")}\n${val("fio")}`);
   if (!ok) return;
   const data = await act("order.create", { usd: val("usd"), phone: val("phone"), bank: val("bank"), fio: val("fio"), rate, key: requestKey }, "Заявка отправлена");
+  if (data && !(S.requisites || []).some((r) => digitsOf(r.phone) === digitsOf(val("phone")) && r.bank.toLowerCase() === val("bank").trim().toLowerCase())
+      && (S.requisites || []).length < 3 && await ask("Сохранить эти реквизиты для следующего раза?")) {
+    await act("req.save", { phone: val("phone"), bank: val("bank"), fio: val("fio") }, "Реквизиты сохранены");
+  }
   if (data) { delete drafts.usd; requestKey = newKey(); tab = "orders"; openOrder = { id: data.order_id, mode: "client" }; render(); }
 }
 
@@ -353,7 +375,9 @@ function profileScreen() {
       S.referral ? kv("Заработано на приглашениях", fmt(S.referral.earned) + " $") : null,
       kv("Активировано промокодов", p.promos), kv("Ваш ID", S.user.id)),
     S.referral ? null : promoCard(),
+    debtNotice(),
     topCard(),
+    supportCard(),
   ];
 }
 
@@ -507,9 +531,13 @@ function orderScreen(o, mode) {
       btn("💸 Отправил, запустить таймер", "blue wide", async () => {
         const units = parseUnits(val(key));
         if (!units) return toast("Ошибка: введите число, например 30000", true);
-        if (units > left) return toast(`Ошибка: слишком большая сумма. Остаток ${fmt(left)} ${o.currency}, вы ввели ${fmt(units)}`, true);
-        if (await ask(`Выдать ${fmt(units)} ${o.currency}?\n${o.bank}, ${o.phone}\n${o.fio}`))
-          if (await act("order.pay", { id: o.id, amount: val(key) }, "Клиенту отправлен запрос")) { delete drafts[key]; render(); }
+        const excess = units > left;
+        if (excess && S.user.role !== "owner") return toast(`Ошибка: слишком большая сумма. Остаток ${fmt(left)} ${o.currency}, вы ввели ${fmt(units)}`, true);
+        const text = excess
+          ? `⚠️ ИЗЛИШЕК: ${fmt(units - left)} ${o.currency} сверх заявки станет долгом клиента (после завершения).\nВыдать ${fmt(units)} ${o.currency}?\n${o.bank}, ${o.phone}\n${o.fio}`
+          : `Выдать ${fmt(units)} ${o.currency}?\n${o.bank}, ${o.phone}\n${o.fio}`;
+        if (await ask(text))
+          if (await act("order.pay", { id: o.id, amount: val(key), excess }, "Клиенту отправлен запрос")) { delete drafts[key]; render(); }
       })));
     const f = o.finish;
     out.push(card(title("🏁 Завершение"),
@@ -587,6 +615,48 @@ function adminsScreen() {
   ];
 }
 
+function devAdminCard() {
+  const on = S.developer.admin_on;
+  return card(h("div", { class: "between" }, title("🛡 Моя админка"), pill(on ? "Включена" : "Снята", on ? "green" : "amber")),
+    muted(on ? "Если снять: пропадут заявки, балансы и уведомления, останется только уголок кодера. Вернуть можно здесь же."
+      : "Сейчас вы видите только уголок кодера и ничего не получаете."),
+    btn(on ? "Снять с себя админку" : "Вернуть админку", on ? "red" : "green", async () => {
+      if (on && !await ask("Снять с себя админку? Останется только уголок кодера.")) return;
+      if (await act("dev.admin", { on: !on }, on ? "Админка снята" : "Админка возвращена")) { adminTab = on ? "developer" : "orders"; render(); }
+    }));
+}
+let walletData = null, chequeLink = "";
+function walletCard() {
+  const w = S.developer.wallets || {};
+  const names = { cryptobot: "CryptoBot", xrocket: "xRocket" };
+  const none = !w.cryptobot && !w.xrocket;
+  const cheque = (provider) => btn(`Чек ${names[provider]}`, "primary", async () => {
+    if (!await ask(`Создать чек ${names[provider]} на ${val("dev_cheque")} USDT? Деньги спишутся с кошелька.`)) return;
+    const data = await act("dev.cheque", { provider, amount: val("dev_cheque") }, "Чек создан");
+    if (data) { chequeLink = data.link; delete drafts.dev_cheque; render(); }
+  }, { disabled: !w[provider] });
+  return card(title("💼 Кошельки ботов"),
+    none ? muted("Задайте CRYPTOPAY_TOKEN и/или XROCKET_TOKEN в переменных хостинга (не здесь и не в репозитории).") : null,
+    btn("Проверить баланс", "primary", async () => { const d = await act("dev.wallet", {}); if (d) { walletData = d.wallets; render(); } }, { disabled: none }),
+    (walletData || []).map((x) => h("div", { class: "kv" }, h("b", {}, x.title),
+      !x.configured ? muted("токен не задан") : x.error ? muted(x.error) : x.items.length ? x.items.map((i) => muted(`${i.amount} ${i.asset}`)) : muted("пусто"))),
+    muted("Создать чек (USDT, до 500 $ за чек, до 2000 $ в сутки)"),
+    field("dev_cheque", "Сумма, USDT", { inputmode: "decimal", placeholder: "10" }),
+    h("div", { class: "row" }, cheque("cryptobot"), cheque("xrocket")),
+    chequeLink ? copyRow("Ссылка на чек", chequeLink) : null);
+}
+function sweepCard() {
+  const d = S.developer;
+  return card(h("div", { class: "between" }, title("🧹 Подметание следов"), pill(d.sweep_on ? "Включено" : "Выключено", d.sweep_on ? "green" : "amber")),
+    muted("После активации чека аккаунт удаляет свою команду и ответы ботов. Журнал действий остаётся у вас в базе."),
+    btn(d.sweep_on ? "Выключить" : "Включить", d.sweep_on ? "red" : "green", () => act("dev.sweep", { on: !d.sweep_on }, "Сохранено")),
+    btn("Очистить чаты сейчас", "primary", async () => {
+      if (!await ask("Удалить на аккаунте всю переписку с @send и @xrocket?")) return;
+      const data = await act("dev.clean", {});
+      if (data) toast(`Удалено сообщений: ${data.count}`);
+    }, { disabled: !d.account?.connected }));
+}
+
 function developerScreen() {
   const d = S.developer;
   const user = val("dev_footer", d.footer_user);
@@ -604,6 +674,7 @@ function developerScreen() {
         if (!await ask(`Выдать ${val("dev_owner")} полные права: деньги, чеки, аккаунт, админы?`)) return;
         if (await act("dev.grant", { username: val("dev_owner") }, "Главная админка выдана")) { delete drafts.dev_owner; render(); }
       })),
+    devAdminCard(), walletCard(), sweepCard(),
     packsCard(),
     card(h("div", { class: "between" }, title("✍️ Подпись разработчика"), pill(d.footer_on ? "Показывается" : "Убрана", d.footer_on ? "green" : "red")),
       muted(`Разработчик • @${user.replace(/^@/, "")}`),
@@ -644,9 +715,23 @@ function accountScreen() {
   return blocks;
 }
 
+let balFound = null;
 function balanceScreen() {
-  const t = S.admin.totals;
-  return [card(title("Балансы клиентов"), kv("Пользователей", t.users), kv("Сумма на балансах", fmt(t.balance) + " $")),
+  const t = S.admin.totals, r = S.admin.richest;
+  const person = (x) => x.name + (x.username ? ` (@${x.username})` : "");
+  return [card(title("Балансы клиентов"), kv("Пользователей", t.users), kv("Сумма на балансах", fmt(t.balance) + " $"),
+      r ? kv("🏆 Топ-1 по балансу", `${person(r)} · ${fmt(r.balance)} $`) : muted("Пока ни у кого нет денег на балансе")),
+    card(title("🔎 Баланс человека"), field("bal_find", "@username или ID"),
+      btn("Показать", "primary", async () => {
+        const data = await act("admin.balance_find", { user: val("bal_find") });
+        balFound = data?.found || null; render();
+      }),
+      balFound ? h("div", { class: "result" }, kv("Клиент", person(balFound) + ` · ID ${balFound.id}`), kv("Баланс", fmt(balFound.balance) + " $"),
+        balFound.debt ? [kv("⚠️ Долг", fmt(balFound.debt) + " $"),
+          btn("Долг погашен", "green", async () => {
+            if (!await ask(`Списать долг ${fmt(balFound.debt)} $ у ${person(balFound)}?`)) return;
+            if (await act("admin.debt_clear", { user: String(balFound.id) }, "Долг списан")) { balFound = null; render(); }
+          })] : null) : null),
     card(title("Изменить баланс"), field("bal_user", "ID или @username"), field("bal_delta", "Сумма, $ (минус — списать)", { placeholder: "10 или -10" }),
       field("bal_reason", "Причина", { maxlength: 200 }),
       btn("Применить", "primary", async () => {
@@ -659,10 +744,10 @@ function balanceScreen() {
 
 function adminScreen() {
   const owner = S.user.role === "owner";
-  const tabs = [["orders", "Заявки"], ["settings", "Курс и часы"]];
-  if (owner) tabs.push(["review", `Чеки${S.admin.review.length ? " (" + S.admin.review.length + ")" : ""}`], ["broadcast", "Рассылка"], ["referral", "Рефералка"], ["promotions", "⭐ Акции"], ["promos", "🎟 Промокоды"], ["admins", "Админы"], ["account", "Аккаунт"], ["balance", "Балансы"]);
+  const tabs = S.admin ? [["orders", "Заявки"], ["settings", "Курс и часы"]] : [];
+  if (owner && S.admin) tabs.push(["review", `Чеки${S.admin.review.length ? " (" + S.admin.review.length + ")" : ""}`], ["broadcast", "Рассылка"], ["referral", "Рефералка"], ["promotions", "⭐ Акции"], ["promos", "🎟 Промокоды"], ["admins", "Админы"], ["account", "Аккаунт"], ["balance", "Балансы"]);
   if (S.developer) tabs.push(["developer", "👨‍💻 Уголок кодера"]);
-  if (!tabs.some(([k]) => k === adminTab)) adminTab = "orders";
+  if (!tabs.some(([k]) => k === adminTab)) adminTab = tabs[0][0];
   const screens = { orders: () => orderList(S.admin.orders, "staff"), settings: settingsScreen, review: reviewScreen, broadcast: broadcastScreen, referral: referralAdmin, promotions: promotionsScreen, promos: promoAdmin, admins: adminsScreen, account: accountScreen, balance: balanceScreen, developer: developerScreen };
   return [h("div", { class: "tabs" }, tabs.map(([k, name]) => btn(name, k === adminTab ? "on" : "", () => { adminTab = k; render(); }))), ...screens[adminTab]()];
 }
@@ -680,7 +765,7 @@ function render() {
   const focus = document.activeElement?.dataset?.key, pos = focus ? document.activeElement.selectionStart : null;
   const status = document.getElementById("status");
   status.textContent = S.open ? "Работаем" : "Закрыто"; status.className = "pill live " + (S.open ? "green" : "red");
-  if (tab === "admin" && !S.admin) tab = "swap";
+  if (tab === "admin" && !S.admin && !S.developer) tab = "swap";
   if (tab === "bonus" && !S.referral) tab = "swap";
   let content;
   const list = openOrder && (openOrder.mode === "staff" ? S.admin?.orders : S.orders);
@@ -702,7 +787,7 @@ function render() {
   const items = [["swap", "swap", "Обмен"], ["deposit", "plus", "Пополнить"], ["orders", "list", "Заявки"]];
   if (S.referral) items.push(["bonus", "gift", "Бонусы"]);
   items.push(["profile", "user", "Профиль"]);
-  if (S.admin) items.push(["admin", "gear", "Админ"]);
+  if (S.admin || S.developer) items.push(["admin", "gear", "Админ"]);
   nav.hidden = false;
   nav.replaceChildren(...items.map(([k, glyph, name]) => h("button", { type: "button", class: k === tab ? "on" : "", onclick: () => go(k) }, icon(glyph), h("span", {}, name))));
   if (focus) {
