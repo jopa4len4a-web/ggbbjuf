@@ -51,6 +51,13 @@ CREATE TABLE IF NOT EXISTS broadcasts(
 CREATE TABLE IF NOT EXISTS states(
   user_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, order_id INTEGER NOT NULL,
   amount INTEGER, nonce TEXT, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS saved_reqs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, phone TEXT NOT NULL, bank TEXT NOT NULL,
+  fio TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS saved_reqs_user ON saved_reqs(user_id);
+CREATE TABLE IF NOT EXISTS dev_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, actor INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+  usd INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sub_plans(
   id INTEGER PRIMARY KEY AUTOINCREMENT, days INTEGER NOT NULL, price INTEGER NOT NULL,
   bonus INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '');
@@ -79,6 +86,8 @@ class DB:
         # Обновление базы, созданной прошлой версией.
         if "file_id" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(messages)")]:
             self.conn.execute("ALTER TABLE messages ADD COLUMN file_id TEXT")
+        if "debt" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(users)")]:
+            self.conn.execute("ALTER TABLE users ADD COLUMN debt INTEGER NOT NULL DEFAULT 0")
         if "bonus" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(orders)")]:
             self.conn.execute("ALTER TABLE orders ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0")
 

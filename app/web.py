@@ -50,7 +50,7 @@ def check_init_data(init_data: str, token: str, now: float):
         return None
 
 
-def create_app(core, deposits, account, lifespan=None, bot=None):
+def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
     db = core.db
 
     def state(uid):
@@ -58,13 +58,13 @@ def create_app(core, deposits, account, lifespan=None, bot=None):
         ok, why = core.work_state()
         role = core.role(uid)
         data = {
-            "user": {"id": uid, "balance": core.user(uid)["balance"], "role": role},
+            "user": {"id": uid, "balance": core.user(uid)["balance"], "role": role, "debt": core.user(uid)["debt"]},
             "now": core.now(),
             "settings": {**{k: s[k] for k in ("currency", "min_usd", "max_usd", "timer_min")},
                          "rate": str(core.rate_for(uid)), "base_rate": s["rate"]},
             "profile": core.profile(uid), "subscription": core.subscription(uid),
             "top": {"current": core.month_top(uid), "previous": core.month_top(uid, -1)},
-            "footer": core.footer(),
+            "footer": core.footer(), "support": s["support_user"], "requisites": core.requisites(uid),
             "open": ok, "closed_reason": why, "deposits_ready": account.ready,
             "deposits": db.all("SELECT id,provider,status,usd,note,created FROM deposits "
                                "WHERE user_id=? ORDER BY updated DESC LIMIT 15", uid),
@@ -88,15 +88,17 @@ def create_app(core, deposits, account, lifespan=None, bot=None):
                     admins=core.admins(), account=account.status(),
                     review=db.all("SELECT d.*, u.username, u.name FROM deposits d JOIN users u ON u.id=d.user_id "
                                   "WHERE d.status='review' ORDER BY d.id"),
-                    broadcast=core.last_broadcast(), plans=core.plans(), promos=core.promos(),
+                    broadcast=core.last_broadcast(), plans=core.plans(), promos=core.promos(), richest=core.richest(),
                     emoji_count=len(json.loads(s["emoji_map"])),
                     totals=db.one("SELECT COUNT(*) users, COALESCE(SUM(balance),0) balance FROM users"))
-            if core.is_developer(uid):
-                data["developer"] = {
-                    "footer_on": s["footer_on"] == "1", "footer_user": s["footer_user"],
-                    "owners": [a for a in core.admins() if a["is_owner"]],
-                    "emoji_link": s["emoji_link"], "sticker_link": s["sticker_link"]}
             data["admin"] = admin
+        if core.is_developer(uid):
+            data["developer"] = {
+                "footer_on": s["footer_on"] == "1", "footer_user": s["footer_user"],
+                "owners": [a for a in core.admins() if a["is_owner"]],
+                "emoji_link": s["emoji_link"], "sticker_link": s["sticker_link"],
+                "admin_on": s["dev_admin"] != "0", "sweep_on": s["sweep_on"] == "1",
+                "wallets": wallet.configured() if wallet else {}, "account": account.status()}
         return data
 
     async def act(uid, name, body):
@@ -114,9 +116,11 @@ def create_app(core, deposits, account, lifespan=None, bot=None):
         elif name == "order.release":
             await core.release(uid, num())
         elif name == "order.pay":
-            await core.give(uid, num(), body.get("amount"))
+            await core.give(uid, num(), body.get("amount"), body.get("excess") is True)
         elif name == "order.check_pay":
-            return {"amount": core.check_amount(uid, num(), body.get("amount"))}
+            return {"amount": core.check_amount(uid, num(), body.get("amount"), body.get("excess") is True)}
+        elif name == "admin.debt_clear":
+            core.clear_debt(uid, body.get("user"), body.get("amount"))
         elif name == "order.complete":
             await core.complete(uid, num(), bool(body.get("force")), body.get("expect"))
         elif name == "order.cancel":
@@ -155,6 +159,32 @@ def create_app(core, deposits, account, lifespan=None, bot=None):
             if not bot:
                 raise Err("Бот не запущен")
             return await bot.create_packs(uid, body.get("fresh") is True)
+        elif name == "req.save":
+            core.save_requisite(uid, body.get("phone"), body.get("bank"), body.get("fio"))
+        elif name == "req.delete":
+            core.delete_requisite(uid, num())
+        elif name == "admin.balance_find":
+            return {"found": core.balance_of(uid, body.get("user"))}
+        elif name == "dev.admin":
+            await core.set_dev_admin(uid, body.get("on") is True)
+        elif name == "dev.sweep":
+            core.require_developer(uid)
+            core.set_setting("sweep_on", "1" if body.get("on") is True else "0")
+        elif name == "dev.wallet":
+            core.require_developer(uid)
+            if not wallet:
+                raise Err("Кошельки не подключены")
+            return {"wallets": await wallet.balances()}
+        elif name == "dev.cheque":
+            if not wallet:
+                raise Err("Кошельки не подключены")
+            return {"link": await core.make_cheque(uid, wallet, body.get("provider"), body.get("amount"))}
+        elif name == "dev.clean":
+            core.require_developer(uid)
+            from .cheques import BOTS
+            count = await account.clean_bots([u for names in BOTS.values() for u in names])
+            core.dev_log(uid, "clean", f"удалено сообщений: {count}")
+            return {"count": count}
         elif name == "dev.grant":
             core.grant_owner(uid, body.get("username"))
         elif name == "dev.revoke":
