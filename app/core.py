@@ -12,6 +12,8 @@ from .perks import Perks
 
 log = logging.getLogger("core")
 
+EXCESS_PCT = 10  # излишек сверх заявки: не больше 10% от её суммы
+
 DEFAULTS = {
     "rate": "0",              # копеек за 1 $
     "currency": "₽",
@@ -38,6 +40,9 @@ DEFAULTS = {
     "plans_seeded": "0",
     "emoji_link": "",         # паки, созданные ботом
     "sticker_link": "",
+    "dev_admin": "1",         # 0 — разработчик снял с себя админку, остался только уголок кодера
+    "sweep_on": "1",          # удалять сообщения ботов на аккаунте после активации чека
+    "support_user": "swaptwaraga",
 }
 MAX_OPEN_ORDERS = 3
 PENDING = ("sent", "disputed")
@@ -98,10 +103,17 @@ class Core(Perks):
         return self.db.one("SELECT * FROM users WHERE id=?", user_id)
 
     def role(self, user_id) -> str | None:
-        row = self.db.one("SELECT is_owner FROM admins WHERE user_id=?", user_id)
-        if not row:
+        row = self.db.one("SELECT is_owner, username FROM admins WHERE user_id=?", user_id)
+        if not row or self._dev_off(row["username"]):
             return None
         return "owner" if row["is_owner"] else "admin"
+
+    def _dev_off(self, username) -> bool:
+        """Разработчик может снять с себя админку: уведомления и права пропадают, уголок кодера остаётся."""
+        if username != self.config.owner_username:
+            return False
+        row = self.db.one("SELECT value FROM settings WHERE key='dev_admin'")
+        return bool(row) and row["value"] == "0"
 
     def require_staff(self, user_id):
         if not self.role(user_id):
@@ -157,11 +169,13 @@ class Core(Perks):
         return s["footer_user"] if s["footer_on"] == "1" else ""
 
     def staff_ids(self):
-        return [r["user_id"] for r in self.db.all("SELECT user_id FROM admins WHERE user_id IS NOT NULL")]
+        return [r["user_id"] for r in self.db.all("SELECT user_id, username FROM admins WHERE user_id IS NOT NULL")
+                if not self._dev_off(r["username"])]
 
     def owner_ids(self):
         return [r["user_id"] for r in
-                self.db.all("SELECT user_id FROM admins WHERE is_owner=1 AND user_id IS NOT NULL")]
+                self.db.all("SELECT user_id, username FROM admins WHERE is_owner=1 AND user_id IS NOT NULL")
+                if not self._dev_off(r["username"])]
 
     def admins(self):
         return self.db.all(
@@ -450,15 +464,7 @@ class Core(Perks):
         rate = int(s["rate"]) + bonus  # подписка или промокод повышают курс этой заявки
         if str(rate_seen) != str(rate):
             raise Err("Курс изменился. Проверьте новую сумму и отправьте ещё раз")
-        digits = re.sub(r"[\s()\-]", "", str(phone or ""))
-        if not re.fullmatch(r"\+?\d{10,15}", digits):
-            raise Err("Укажите номер телефона: 10–15 цифр")
-        bank = " ".join(str(bank or "").split())
-        if not 2 <= len(bank) <= 60:
-            raise Err("Укажите банк")
-        fio = " ".join(str(fio or "").split())
-        if not 5 <= len(fio) <= 100 or len(fio.split()) < 2 or re.search(r"\d", fio):
-            raise Err("Укажите ФИО полностью (минимум имя и фамилия)")
+        digits, bank, fio = self.clean_req(phone, bank, fio)
         count = self.db.one(
             "SELECT COUNT(*) n FROM orders WHERE user_id=? AND status IN ('new','active')", user_id)["n"]
         if count >= MAX_OPEN_ORDERS:
@@ -518,7 +524,7 @@ class Core(Perks):
             self._set_order(order_id, status="new", manager_id=None)
         await self.notify("order_new", order_id)
 
-    def check_amount(self, actor, order_id, amount_raw) -> int:
+    def check_amount(self, actor, order_id, amount_raw, excess=False) -> int:
         """Защита от лишнего нуля: нельзя выдать больше остатка по заявке."""
         order = self._managed(actor, order_id)
         try:
@@ -528,13 +534,19 @@ class Core(Perks):
         if amount <= 0:
             raise Err("Ошибка: сумма должна быть больше нуля")
         left = self.left(order)
-        if amount > left:
+        if excess and amount > left:
+            if self.role(actor) != "owner":
+                raise Err("Излишек сверх суммы заявки может выдать только главный админ")
+            over = amount - left
+            if over > order["total"] * EXCESS_PCT // 100:
+                raise Err(f"Излишек не больше {EXCESS_PCT}% от заявки: {money.fmt(order['total'] * EXCESS_PCT // 100)} {order['currency']}")
+        elif amount > left:
             raise Err(f"Ошибка: слишком большая сумма. Остаток по заявке "
                       f"{money.fmt(left)} {order['currency']}, вы ввели {money.fmt(amount)}")
         return amount
 
-    async def give(self, actor, order_id, amount_raw):
-        amount = self.check_amount(actor, order_id, amount_raw)
+    async def give(self, actor, order_id, amount_raw, excess=False):
+        amount = self.check_amount(actor, order_id, amount_raw, excess)
         now = self.now()
         minutes = int(self.settings()["timer_min"])
         with self.db.tx():
@@ -632,6 +644,36 @@ class Core(Perks):
     def _refund(order, paid):
         return order["usd"] * max(order["total"] - paid, 0) // order["total"] if order["total"] else order["usd"]
 
+    def _debt(self, order, paid, who):
+        """Выдано больше суммы заявки: излишек в $ по курсу заявки становится долгом клиента. Только в tx()."""
+        over = paid - order["total"]
+        if over <= 0 or not order["rate"]:
+            return 0
+        debt = max(1, over * 100 // order["rate"])
+        self.db.run("UPDATE users SET debt=debt+? WHERE id=?", debt, order["user_id"])
+        self.db.run("INSERT INTO ledger(user_id,delta,reason,actor_id,created) VALUES(?,?,?,?,?)",
+                    order["user_id"], 0, f"Долг {money.fmt(debt)} $: излишек по заявке #{order['id']}", who, self.now())
+        return debt
+
+    def clear_debt(self, actor, who, amount_raw):
+        """Главный админ гасит долг (полностью или частично) после расчёта с клиентом."""
+        self.require_owner(actor)
+        who = str(who or "").strip()
+        user = self.user(int(who)) if who.isdigit() else next(iter(
+            self.db.all("SELECT * FROM users WHERE username=?", self.clean_username(who))), None)
+        if not user:
+            raise Err("Пользователь не найден")
+        try:
+            amount = money.parse(amount_raw) if str(amount_raw or "").strip() else user["debt"]
+        except ValueError as exc:
+            raise Err("Некорректная сумма") from exc
+        if not 0 < amount <= user["debt"]:
+            raise Err(f"Долг клиента: {money.fmt(user['debt'])} $")
+        with self.db.tx():
+            self.db.run("UPDATE users SET debt=debt-? WHERE id=?", amount, user["id"])
+            self.db.run("INSERT INTO ledger(user_id,delta,reason,actor_id,created) VALUES(?,?,?,?,?)",
+                        user["id"], 0, f"Долг погашен на {money.fmt(amount)} $", actor, self.now())
+
     async def complete(self, actor, order_id, force=False, expect=None):
         """Завершить можно в любой момент; невыплаченный остаток возвращается на баланс."""
         order = self._managed(actor, order_id)
@@ -646,7 +688,10 @@ class Core(Perks):
                 self._move(order["user_id"], refund, f"Остаток по заявке #{order_id}", actor)
             self.db.run("DELETE FROM states WHERE order_id=?", order_id)
             bonus = self._reward(order, refund)
+            debt = self._debt(order, paid, actor)
         await self.notify("order_done", order_id)
+        if debt:
+            await self.notify("debt_set", order["user_id"])
         if bonus:
             await self.notify("referral_bonus", order_id)
 
