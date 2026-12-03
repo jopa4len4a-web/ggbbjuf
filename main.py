@@ -26,6 +26,10 @@ _video_text = Bot.video_text
 Bot.video_text = staticmethod(lambda code: _video_text(code).replace(
     "\n\n⚠️", "\n6. Если Сбер или Озон — покажите скрытые платежи.\n\n⚠️", 1))
 
+_check_amount = Core.check_amount
+Core.check_amount = lambda self, actor, order_id, raw, excess=False: _check_amount(
+    self, actor, order_id, raw, excess or self.role(actor) == "owner")  # излишек доступен главному админу и в чате бота
+
 
 async def timers(core):
     while True:
