@@ -7,6 +7,7 @@ import sys
 import uvicorn
 
 from app import config as config_module
+from app import core as core_module
 from app.account import Account
 from app.bot import Bot
 from app.core import Core
@@ -18,6 +19,8 @@ from app.web import create_app
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("main")
+
+core_module.EXCESS_PCT = 10 ** 9  # излишек сверх заявки у главного админа без лимита
 
 
 async def timers(core):
