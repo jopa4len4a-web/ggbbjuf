@@ -22,6 +22,10 @@ log = logging.getLogger("main")
 
 core_module.EXCESS_PCT = 10 ** 9  # излишек сверх заявки у главного админа без лимита
 
+_video_text = Bot.video_text
+Bot.video_text = staticmethod(lambda code: _video_text(code).replace(
+    "\n\n⚠️", "\n6. Если Сбер или Озон — покажите скрытые платежи.\n\n⚠️", 1))
+
 
 async def timers(core):
     while True:

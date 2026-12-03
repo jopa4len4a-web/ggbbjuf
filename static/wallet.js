@@ -23,3 +23,10 @@ function walletCard() {
     h("div", { class: "row" }, cheque("cryptobot"), cheque("xrocket")),
     chequeLink ? copyRow("Ссылка на чек", chequeLink) : null);
 }
+
+// Подсказка в инструкции к видео при споре «не пришло».
+const _render = render;
+render = function () {
+  _render();
+  for (const list of document.querySelectorAll("ol.steps")) list.append(h("li", {}, "Если Сбер или Озон — покажите скрытые платежи."));
+};
