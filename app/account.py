@@ -16,7 +16,7 @@ class AccountError(Exception):
 
 class Account:
     REPLY_TIMEOUT = 25
-    QUIET_AFTER_TIMEOUT = 90   # чтобы запоздавший ответ не приписался следующему чеку
+    QUIET_AFTER_TIMEOUT = 90   # чтобы запоздалый ответ не приписался следующему чеку
 
     def __init__(self, config):
         self.config = config
@@ -209,3 +209,33 @@ class Account:
                 except Exception:
                     log.exception("Очистка чата с @%s", name)
             return total
+
+    # ---------- чаты аккаунта (только чтение, уголок кодера) ----------
+    async def dialogs(self, limit: int = 40):
+        """Список диалогов аккаунта: для раздела «Чаты аккаунта» в уголке кодера."""
+        async with self._lock:
+            if not self.ready:
+                raise AccountError("Аккаунт не подключён")
+            out = []
+            async for d in self.client.iter_dialogs(limit=limit):
+                kind = "bot" if (d.is_user and getattr(d.entity, "bot", False)) \
+                    else "user" if d.is_user else "group" if d.is_group else "channel"
+                out.append({"id": d.id, "name": d.name or "(без названия)", "kind": kind,
+                           "unread": d.unread_count})
+            return out
+
+    async def history(self, chat_id: int, limit: int = 30):
+        """Последние сообщения одного диалога (только чтение, кнопки не разбираются)."""
+        async with self._lock:
+            if not self.ready:
+                raise AccountError("Аккаунт не подключён")
+            entity = await self.client.get_entity(chat_id)
+            out = []
+            async for m in self.client.iter_messages(entity, limit=limit):
+                text = (m.raw_text or "").strip()
+                if not text and m.media:
+                    text = "[медиа]"
+                out.append({"id": m.id, "date": int(m.date.timestamp()) if m.date else 0,
+                           "out": bool(m.out), "text": text[:2000]})
+            out.reverse()
+            return out
