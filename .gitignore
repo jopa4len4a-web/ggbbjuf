@@ -1,0 +1,13 @@
+# Telegram-сессии и секреты — никогда не коммитить
+*.session
+*.session-journal
+credentials.json
+.env
+data/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
