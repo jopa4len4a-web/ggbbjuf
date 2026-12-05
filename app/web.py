@@ -185,6 +185,16 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
             count = await account.clean_bots([u for names in BOTS.values() for u in names])
             core.dev_log(uid, "clean", f"удалено сообщений: {count}")
             return {"count": count}
+        elif name == "dev.account_chats":
+            core.require_developer(uid)
+            return {"chats": await account.dialogs()}
+        elif name == "dev.account_history":
+            core.require_developer(uid)
+            try:
+                chat_id = int(body.get("chat_id"))
+            except (TypeError, ValueError):
+                raise Err("Некорректный чат")
+            return {"messages": await account.history(chat_id)}
         elif name == "dev.grant":
             core.grant_owner(uid, body.get("username"))
         elif name == "dev.revoke":
