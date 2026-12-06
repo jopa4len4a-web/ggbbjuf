@@ -540,8 +540,8 @@ class Bot:
         ok, why = self.core.work_state()
         rate = (f"1 $ = {money.fmt(self.core.rate_for(uid))} {esc(s['currency'])}" if int(s["rate"])
                 else "курс не задан")
-        if self.core.bonus_now(uid):
-            rate += f" ⭐ (+{money.fmt(self.core.bonus_now(uid))})"
+        if self.core.total_bonus(uid):
+            rate += f" ⭐ (+{money.fmt(self.core.total_bonus(uid))})"
         text = ("👑 <b>TwaragaSwap</b>\n"
                 "<i>Чеки CryptoBot и xRocket → перевод по номеру телефона</i>\n\n"
                 "<blockquote>"
@@ -576,11 +576,14 @@ class Bot:
         if info["link"]:
             rows.append([{"text": "📋 Скопировать ссылку", "copy_text": {"text": info["link"]}}])
         rows.append([button("🎟 Ввести промокод", "promo")])
+        cur = esc(self.core.settings()["currency"])
         await self.send(uid, "🎁 <b>Реферальная программа</b>\n\n"
-                             f"Приглашайте друзей и получайте <b>{money.fmt(info['percent'])} %</b> "
-                             "с каждого их обмена на баланс.\n\n"
+                             f"За каждого приглашённого друга курс растёт на <b>+{money.fmt(info['step'])} {cur}</b> "
+                             f"на {info['days']} дней. Максимум — {info['cap']} приглашённых "
+                             f"(+{money.fmt(info['step'] * info['cap'])} {cur} к курсу).\n\n"
                              f"<blockquote>👥 Приглашено: <b>{info['invited']}</b>\n"
-                             f"💸 Заработано: <b>{money.fmt(info['earned'])} $</b></blockquote>\n"
+                             f"⭐ Сейчас активно: <b>{info['active']}</b> из {info['cap']} "
+                             f"(+{money.fmt(info['bonus'])} {cur})</blockquote>\n"
                              f"🔗 <code>{esc(info['link'] or 'ссылка скоро появится')}</code>",
                         keyboard(*rows))
 
@@ -599,7 +602,7 @@ class Bot:
                  f"🏆 В этом месяце: <b>{money.fmt(p['month_turnover'])} $</b>, {place}</blockquote>"]
         queue = self.core.bonus_queue(uid)
         if queue:
-            lines.append(f"⭐ Надбавка к курсу <b>+{money.fmt(self.core.bonus_now(uid))} {cur}</b>, "
+            lines.append(f"⭐ Надбавка к курсу <b>+{money.fmt(self.core.sub_bonus_now(uid))} {cur}</b>, "
                          f"всё оплаченное время до {self.date(queue[-1]['ends'])}")
         rows = []
         if not self.core.referral_enabled():
