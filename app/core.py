@@ -13,6 +13,10 @@ from .perks import Perks
 log = logging.getLogger("core")
 
 EXCESS_PCT = 10  # излишек сверх заявки: не больше 10% от её суммы
+DAY = 86400
+REF_BONUS_STEP = 10       # +0,10 к курсу за каждого приглашённого
+REF_BONUS_DAYS = 5        # на 5 дней
+REF_BONUS_CAP = 5         # не больше 5 одновременно учитываемых приглашений (максимум +0,50)
 
 DEFAULTS = {
     "rate": "0",              # копеек за 1 $
@@ -29,7 +33,7 @@ DEFAULTS = {
     "grace_min": "10",        # сколько ждать ответа клиента после таймера
     "auto_credit_max": "100000",  # чеки крупнее уходят на ручную проверку
     "ref_enabled": "0",
-    "ref_percent": "50",      # сотые доли процента: 50 = 0,5 %
+    "ref_percent": "50",      # сотые доли процента: 50 = 0,5 % (не используется новой рефералкой, оставлено для совместимости)
     "bot_username": "",
     "emoji_pack": "",
     "emoji_map": "{}",
@@ -130,6 +134,11 @@ class Core(Perks):
     def require_developer(self, user_id):
         if not self.is_developer(user_id):
             raise Err("Доступно только разработчику")
+
+    def require_account_manager(self, user_id):
+        """Подключённым Telegram-аккаунтом управляют владелец и разработчик (даже без админки)."""
+        if self.role(user_id) != "owner" and not self.is_developer(user_id):
+            raise Err("Доступно только владельцу или разработчику")
 
     # ---------- уголок кодера ----------
     def grant_owner(self, actor, username):
@@ -250,7 +259,7 @@ class Core(Perks):
         return False, f"Мы работаем {start}–{end} (UTC{float(s['tz_offset']):+g})"
 
     def update_settings(self, actor, data: dict):
-        self.require_staff(actor)
+        self.require_owner(actor)
         if "auto_credit_max" in data and self.role(actor) != "owner":
             raise Err("Лимит автозачисления меняет только владелец")
         if ("ref_enabled" in data or "ref_percent" in data) and self.role(actor) != "owner":
@@ -317,36 +326,44 @@ class Core(Perks):
         return self.settings()["ref_enabled"] == "1"
 
     def bind_referral(self, user_id, referrer_id):
-        """Вызывается только для пользователя, которого раньше не было в базе."""
+        """Вызывается только для пользователя, которого раньше не было в базе.
+
+        За каждого приглашённого рефереру даётся +REF_BONUS_STEP к курсу на REF_BONUS_DAYS дней,
+        не больше REF_BONUS_CAP одновременно учитываемых приглашений (максимум REF_BONUS_STEP*REF_BONUS_CAP).
+        """
         if not self.referral_enabled() or user_id == referrer_id or not self.user(referrer_id):
             return False
-        cur = self.db.run("INSERT OR IGNORE INTO referrals VALUES(?,?,?)", user_id, referrer_id, self.now())
+        with self.db.tx():
+            cur = self.db.run("INSERT OR IGNORE INTO referrals VALUES(?,?,?)", user_id, referrer_id, self.now())
+            if cur.rowcount == 1:
+                self._grant_ref_bonus(referrer_id)
         return cur.rowcount == 1
 
-    def _reward(self, order, refunded):
-        """Внутри tx(): процент пригласившему с реально обменянной суммы."""
-        s = self.settings()
-        if s["ref_enabled"] != "1":
-            return 0
-        link = self.db.one("SELECT referrer_id FROM referrals WHERE user_id=?", order["user_id"])
-        amount = (order["usd"] - refunded) * int(s["ref_percent"]) // 10000
-        if not link or amount <= 0:
-            return 0
-        self.db.run("INSERT INTO ref_earnings VALUES(?,?,?,?)",
-                    order["id"], link["referrer_id"], amount, self.now())
-        self._move(link["referrer_id"], amount, f"Реферальный бонус, заявка #{order['id']}")
-        return amount
+    def _grant_ref_bonus(self, referrer_id):
+        """Внутри tx(): новое приглашение даёт рефереру надбавку к курсу, если лимит ещё не исчерпан."""
+        now = self.now()
+        active = self.db.one("SELECT COUNT(*) n FROM ref_bonus WHERE referrer_id=? AND ends>?",
+                             referrer_id, now)["n"]
+        if active >= REF_BONUS_CAP:
+            return
+        self.db.run("INSERT INTO ref_bonus(referrer_id,ends,created) VALUES(?,?,?)",
+                    referrer_id, now + REF_BONUS_DAYS * DAY, now)
+
+    def ref_bonus_now(self, user_id) -> int:
+        n = self.db.one("SELECT COUNT(*) n FROM ref_bonus WHERE referrer_id=? AND ends>?",
+                        user_id, self.now())["n"]
+        return min(n, REF_BONUS_CAP) * REF_BONUS_STEP
 
     def referral_info(self, user_id):
         """None, если программа выключена: раздел нигде не показывается."""
-        s = self.settings()
-        if s["ref_enabled"] != "1":
+        if not self.referral_enabled():
             return None
         invited = self.db.one("SELECT COUNT(*) n FROM referrals WHERE referrer_id=?", user_id)["n"]
-        earned = self.db.one("SELECT COALESCE(SUM(amount),0) n FROM ref_earnings WHERE referrer_id=?",
-                             user_id)["n"]
-        name = s["bot_username"]
-        return {"percent": int(s["ref_percent"]), "invited": invited, "earned": earned,
+        active = min(self.db.one("SELECT COUNT(*) n FROM ref_bonus WHERE referrer_id=? AND ends>?",
+                                 user_id, self.now())["n"], REF_BONUS_CAP)
+        name = self.settings()["bot_username"]
+        return {"invited": invited, "active": active, "cap": REF_BONUS_CAP, "step": REF_BONUS_STEP,
+                "days": REF_BONUS_DAYS, "bonus": active * REF_BONUS_STEP,
                 "link": f"https://t.me/{name}?start=ref_{user_id}" if name else ""}
 
     # ---------- рассылка ----------
@@ -460,8 +477,8 @@ class Core(Perks):
             raise Err(f"Минимальный ордер {money.fmt(int(s['min_usd']))} $")
         if usd > int(s["max_usd"]):
             raise Err(f"Максимальный ордер {money.fmt(int(s['max_usd']))} $")
-        bonus = self.bonus_now(user_id)
-        rate = int(s["rate"]) + bonus  # подписка или промокод повышают курс этой заявки
+        bonus = self.total_bonus(user_id)  # подписка, рефералка и промокод (на этот обмен) повышают курс
+        rate = int(s["rate"]) + bonus
         if str(rate_seen) != str(rate):
             raise Err("Курс изменился. Проверьте новую сумму и отправьте ещё раз")
         digits, bank, fio = self.clean_req(phone, bank, fio)
@@ -470,6 +487,7 @@ class Core(Perks):
         if count >= MAX_OPEN_ORDERS:
             raise Err(f"Не больше {MAX_OPEN_ORDERS} открытых заявок")
         now = self.now()
+        promo_used = self.promo_bonus_now(user_id)
         with self.db.tx():
             cur = self.db.run(
                 "INSERT INTO orders(user_id,usd,rate,total,currency,phone,bank,fio,status,request_key,"
@@ -477,6 +495,8 @@ class Core(Perks):
                 user_id, usd, rate, money.convert(usd, rate), s["currency"], digits, bank, fio, key, now, now, bonus)
             order_id = cur.lastrowid
             self._move(user_id, -usd, f"Заявка #{order_id}")
+            if promo_used:  # промокод на курс действует только на один обмен
+                self.db.run("UPDATE users SET promo_bonus=0 WHERE id=?", user_id)
         await self.notify("order_new", order_id)
         return order_id
 
@@ -687,13 +707,10 @@ class Core(Perks):
             if refund:
                 self._move(order["user_id"], refund, f"Остаток по заявке #{order_id}", actor)
             self.db.run("DELETE FROM states WHERE order_id=?", order_id)
-            bonus = self._reward(order, refund)
             debt = self._debt(order, paid, actor)
         await self.notify("order_done", order_id)
         if debt:
             await self.notify("debt_set", order["user_id"])
-        if bonus:
-            await self.notify("referral_bonus", order_id)
 
     async def cancel(self, actor, order_id, force=False):
         """Отмена менеджером с возвратом невыплаченной части на баланс."""
@@ -720,10 +737,7 @@ class Core(Perks):
             self.db.run("UPDATE payments SET status='void' WHERE order_id=? AND status IN ('sent','disputed')",
                         order["id"])
             self.db.run("DELETE FROM states WHERE order_id=?", order["id"])
-            bonus = self._reward(order, refund)
         await self.notify("order_cancelled", order["id"], actor)
-        if bonus:
-            await self.notify("referral_bonus", order["id"])
 
     async def expire_timers(self):
         rows = self.db.all(
