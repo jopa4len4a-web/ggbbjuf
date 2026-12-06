@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS referrals(
   user_id INTEGER PRIMARY KEY, referrer_id INTEGER NOT NULL, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ref_earnings(
   order_id INTEGER PRIMARY KEY, referrer_id INTEGER NOT NULL, amount INTEGER NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ref_bonus(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, referrer_id INTEGER NOT NULL, ends INTEGER NOT NULL,
+  created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ref_bonus_referrer ON ref_bonus(referrer_id, ends);
 CREATE TABLE IF NOT EXISTS broadcasts(
   id INTEGER PRIMARY KEY, actor_id INTEGER NOT NULL, text TEXT, from_chat INTEGER, message_id INTEGER,
   button INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, last_user INTEGER NOT NULL DEFAULT 0,
@@ -88,6 +92,8 @@ class DB:
             self.conn.execute("ALTER TABLE messages ADD COLUMN file_id TEXT")
         if "debt" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(users)")]:
             self.conn.execute("ALTER TABLE users ADD COLUMN debt INTEGER NOT NULL DEFAULT 0")
+        if "promo_bonus" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(users)")]:
+            self.conn.execute("ALTER TABLE users ADD COLUMN promo_bonus INTEGER NOT NULL DEFAULT 0")
         if "bonus" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(orders)")]:
             self.conn.execute("ALTER TABLE orders ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0")
 
