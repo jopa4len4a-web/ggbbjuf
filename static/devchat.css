@@ -1,0 +1,8 @@
+.dv-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.dv-chat{max-height:56vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.dv-media{display:block;max-width:100%;max-height:340px;border-radius:14px;margin-bottom:6px}
+audio.dv-media{width:100%}
+.dv-kb{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.dv-row{display:flex;gap:6px}
+.dv-btn{flex:1;padding:9px 8px;font-size:13px;border-radius:99px;color:inherit;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);cursor:pointer}
+.dv-btn:active{background:rgba(255,255,255,.16)}

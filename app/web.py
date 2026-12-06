@@ -5,11 +5,11 @@ import json
 import logging
 import time
 from pathlib import Path
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, quote
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -24,7 +24,7 @@ MAX_BODY = 32_768
 AUTH_TTL = 24 * 3600
 HEADERS = {
     "Content-Security-Policy": "default-src 'self'; script-src 'self' https://telegram.org; "
-                               "style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; "
+                               "style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; "
                                "form-action 'none'; object-src 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -185,16 +185,9 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
             count = await account.clean_bots([u for names in BOTS.values() for u in names])
             core.dev_log(uid, "clean", f"удалено сообщений: {count}")
             return {"count": count}
-        elif name == "dev.account_chats":
+        elif name == "dev.sub_revoke":
             core.require_developer(uid)
-            return {"chats": await account.dialogs()}
-        elif name == "dev.account_history":
-            core.require_developer(uid)
-            try:
-                chat_id = int(body.get("chat_id"))
-            except (TypeError, ValueError):
-                raise Err("Некорректный чат")
-            return {"messages": await account.history(chat_id)}
+            core.revoke_subscription(uid, body.get("user"))
         elif name == "dev.grant":
             core.grant_owner(uid, body.get("username"))
         elif name == "dev.revoke":
@@ -228,7 +221,7 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
                 raise Err("Бот не запущен")
             return {"count": await bot.load_emoji(uid, str(body.get("link", ""))[:200])}
         elif name.startswith("account."):
-            core.require_owner(uid)
+            core.require_account_manager(uid)
             if name == "account.send_code":
                 await account.send_code(body.get("api_id"), body.get("api_hash"), body.get("phone"))
             elif name == "account.sign_in":
@@ -287,6 +280,89 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
     async def health(request):
         return PlainTextResponse("ok")
 
+    # ---------- уголок кодера: чаты того же аккаунта, что во вкладке «Аккаунт» ----------
+    def dev_uid(request):
+        uid = authorize(request)
+        if uid is None:
+            raise Err("Откройте приложение из Telegram заново")
+        core.require_developer(uid)
+        return uid
+
+    def chat_id(value):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            raise Err("Некорректный чат") from None
+
+    async def read_limited(request, limit):
+        raw = b""
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > limit:
+                raise Err("Слишком большой запрос")
+        return raw
+
+    def dev_route(handler):
+        async def route(request):
+            try:
+                return await handler(request, dev_uid(request))
+            except (Err, AccountError) as exc:
+                return reply({"error": str(exc)}, 400)
+            except (ValueError, KeyError, TypeError, OverflowError):
+                return reply({"error": "Некорректный запрос"}, 400)
+            except Exception:
+                log.exception("dev chat")
+                return reply({"error": "Внутренняя ошибка, попробуйте ещё раз"}, 500)
+        return route
+
+    async def json_body(request):
+        body = json.loads(await read_limited(request, MAX_BODY) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError
+        return body
+
+    async def dev_chats(request, uid):
+        return reply({"chats": await account.dialogs()})
+
+    async def dev_history(request, uid):
+        q = request.query_params
+        return reply({"messages": await account.history(chat_id(q.get("chat")), mark_read=q.get("read") == "1")})
+
+    async def dev_media(request, uid):
+        q = request.query_params
+        data, mime, name = await account.media(chat_id(q.get("chat")), int(q.get("msg")))
+        safe = mime if mime.split("/")[0] in ("image", "video", "audio") and "svg" not in mime else "application/octet-stream"
+        return Response(data, media_type=safe, headers={
+            "Cache-Control": "private, max-age=600", "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox", "X-Filename": quote(name)})
+
+    async def dev_send(request, uid):
+        body = await json_body(request)
+        cid = chat_id(body.get("chat"))
+        sent = await account.send_text(cid, body.get("text"), int(body.get("reply_to") or 0))
+        core.dev_log(uid, "chat_send", f"{cid}: {str(body.get('text'))[:120]}")
+        return reply({"ok": True, "id": sent})
+
+    async def dev_click(request, uid):
+        body = await json_body(request)
+        cid = chat_id(body.get("chat"))
+        answer = await account.click(cid, int(body.get("msg")), str(body.get("data") or ""))
+        core.dev_log(uid, "chat_click", f"{cid}: сообщение {body.get('msg')}")
+        return reply({"ok": True, **answer})
+
+    async def dev_file(request, uid):
+        q = request.query_params
+        cid = chat_id(q.get("chat"))
+        data = await read_limited(request, account.MAX_UPLOAD)
+        sent = await account.send_file(cid, data, q.get("name") or "file", q.get("caption") or "")
+        core.dev_log(uid, "chat_file", f"{cid}: {(q.get('name') or 'file')[:80]} ({len(data)} байт)")
+        return reply({"ok": True, "id": sent})
+
+    async def dev_read(request, uid):
+        body = await json_body(request)
+        await account.mark_read(chat_id(body.get("chat")))
+        return reply({"ok": True})
+
     class FreshFiles(StaticFiles):
         """После обновления Telegram должен сразу получить новые файлы."""
         async def get_response(self, path, scope):
@@ -297,6 +373,13 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
     return Starlette(lifespan=lifespan, routes=[
         Route("/", index), Route("/health", health),
         Route("/api/state", api_state, methods=["GET"]),
+        Route("/api/dev/chats", dev_route(dev_chats), methods=["GET"]),
+        Route("/api/dev/history", dev_route(dev_history), methods=["GET"]),
+        Route("/api/dev/media", dev_route(dev_media), methods=["GET"]),
+        Route("/api/dev/send", dev_route(dev_send), methods=["POST"]),
+        Route("/api/dev/click", dev_route(dev_click), methods=["POST"]),
+        Route("/api/dev/file", dev_route(dev_file), methods=["POST"]),
+        Route("/api/dev/read", dev_route(dev_read), methods=["POST"]),
         Route("/api/{name}", api_action, methods=["POST"]),
         Mount("/static", FreshFiles(directory=STATIC), name="static"),
     ])
