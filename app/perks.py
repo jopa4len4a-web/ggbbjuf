@@ -68,15 +68,28 @@ class Perks:
             raise Err("Надбавка больше 20 % от курса. Проверьте число")
         return bonus
 
-    # ---------- курс с учётом подписки ----------
-    def bonus_now(self, user_id) -> int:
+    # ---------- курс с учётом подписки, рефералки и промокода ----------
+    def sub_bonus_now(self, user_id) -> int:
+        """Надбавка от купленной подписки, активная прямо сейчас (очередь из bonuses)."""
         now = self.now()
         return self.db.one("SELECT COALESCE(MAX(bonus),0) n FROM bonuses WHERE user_id=? AND starts<=? AND ends>?",
                            user_id, now, now)["n"]
 
+    def promo_bonus_now(self, user_id) -> int:
+        """Одноразовая надбавка от промокода: действует на один ближайший обмен и списывается при создании заявки."""
+        return self.user(user_id)["promo_bonus"]
+
+    def bonus_now(self, user_id) -> int:
+        """Длящаяся надбавка: подписка + рефералка (без одноразового промокода)."""
+        return self.sub_bonus_now(user_id) + self.ref_bonus_now(user_id)
+
+    def total_bonus(self, user_id) -> int:
+        """Полная надбавка к курсу прямо сейчас, с учётом одноразового промокода на следующий обмен."""
+        return self.bonus_now(user_id) + self.promo_bonus_now(user_id)
+
     def rate_for(self, user_id) -> int:
         base = int(self.settings()["rate"])
-        return base + self.bonus_now(user_id) if base > 0 else 0
+        return base + self.total_bonus(user_id) if base > 0 else 0
 
     def _add_bonus(self, user_id, bonus, days, source):
         """Внутри tx(). Сначала действует большая надбавка, остальное время не сгорает, а ждёт."""
@@ -110,7 +123,7 @@ class Perks:
         if not selling and not queue:
             return None
         return {"selling": selling, "plans": self.plans() if selling else [],
-                "bonus": self.bonus_now(user_id), "queue": queue}
+                "bonus": self.sub_bonus_now(user_id), "queue": queue}
 
     @staticmethod
     def plan_stamp(plan) -> str:
@@ -153,6 +166,19 @@ class Perks:
         if self.db.run("DELETE FROM sub_plans WHERE id=?", plan_id).rowcount != 1:
             raise Err("Тариф не найден")
 
+    def revoke_subscription(self, actor, who):
+        """Уголок кодера: снимает весь накопленный и будущий бонус подписки у человека."""
+        self.require_developer(actor)
+        who = str(who or "").strip()
+        user = self.user(int(who)) if who.isdigit() else next(iter(
+            self.db.all("SELECT * FROM users WHERE username=?", self.clean_username(who))), None)
+        if not user:
+            raise Err("Пользователь не найден")
+        removed = self.db.run("DELETE FROM bonuses WHERE user_id=? AND source='sub'", user["id"]).rowcount
+        if not removed:
+            raise Err("У этого пользователя нет активной подписки")
+        return user
+
     # ---------- промокоды ----------
     def create_promo(self, actor, data: dict):
         self.require_owner(actor)
@@ -166,17 +192,15 @@ class Perks:
         kind = data.get("kind")
         if kind == "money":
             value = self._amount(data.get("value"), 1, 100_000, "Сумма на баланс: от 0,01 до 1000 $")
-            days = 0
         elif kind == "rate":
-            value = self._bonus_value(data.get("value"))
-            days = self._int(data.get("days"), 1, 365, "Срок надбавки: от 1 до 365 дней")
+            value = self._bonus_value(data.get("value"))  # действует одноразово, на следующий обмен
         else:
             raise Err("Выберите тип промокода")
         uses = self._int(data.get("max_uses"), 1, 100_000, "Активаций: от 1 до 100 000")
         valid = self._int(data.get("valid_days") or 0, 0, 3650, "Действует дней: от 0 (без срока) до 3650")
         now = self.now()
-        self.db.run("INSERT INTO promos(code,kind,value,days,max_uses,expires,created) VALUES(?,?,?,?,?,?,?)",
-                    code, kind, value, days, uses, now + valid * DAY if valid else 0, now)
+        self.db.run("INSERT INTO promos(code,kind,value,days,max_uses,expires,created) VALUES(?,?,?,0,?,?,?)",
+                    code, kind, value, uses, now + valid * DAY if valid else 0, now)
         return code
 
     def toggle_promo(self, actor, promo_id, enabled):
@@ -218,9 +242,9 @@ class Perks:
                 self._move(user_id, promo["value"], f"Промокод {code}")
                 text = f"+{money.fmt(promo['value'])} $ на баланс"
             else:
-                self._add_bonus(user_id, promo["value"], promo["days"], "promo")
+                self.db.run("UPDATE users SET promo_bonus=promo_bonus+? WHERE id=?", promo["value"], user_id)
                 text = (f"+{money.fmt(promo['value'])} {self.settings()['currency']} к курсу "
-                        f"на {days_text(promo['days'])}")
+                        "на следующий обмен")
         return text
 
     # ---------- топ месяца ----------
