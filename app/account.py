@@ -1,5 +1,6 @@
 """Telegram-аккаунт (Telethon), который активирует чеки."""
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -210,32 +211,182 @@ class Account:
                     log.exception("Очистка чата с @%s", name)
             return total
 
-    # ---------- чаты аккаунта (только чтение, уголок кодера) ----------
-    async def dialogs(self, limit: int = 40):
-        """Список диалогов аккаунта: для раздела «Чаты аккаунта» в уголке кодера."""
-        async with self._lock:
-            if not self.ready:
-                raise AccountError("Аккаунт не подключён")
-            out = []
-            async for d in self.client.iter_dialogs(limit=limit):
-                kind = "bot" if (d.is_user and getattr(d.entity, "bot", False)) \
-                    else "user" if d.is_user else "group" if d.is_group else "channel"
-                out.append({"id": d.id, "name": d.name or "(без названия)", "kind": kind,
-                           "unread": d.unread_count})
-            return out
+    # ---------- чаты аккаунта (уголок кодера: тот же аккаунт, что во вкладке «Аккаунт») ----------
+    MAX_MEDIA = 30 * 1024 * 1024
+    MAX_UPLOAD = 20 * 1024 * 1024
 
-    async def history(self, chat_id: int, limit: int = 30):
-        """Последние сообщения одного диалога (только чтение, кнопки не разбираются)."""
-        async with self._lock:
-            if not self.ready:
-                raise AccountError("Аккаунт не подключён")
-            entity = await self.client.get_entity(chat_id)
-            out = []
-            async for m in self.client.iter_messages(entity, limit=limit):
-                text = (m.raw_text or "").strip()
-                if not text and m.media:
-                    text = "[медиа]"
-                out.append({"id": m.id, "date": int(m.date.timestamp()) if m.date else 0,
-                           "out": bool(m.out), "text": text[:2000]})
-            out.reverse()
-            return out
+    def _need(self):
+        if not self.ready:
+            raise AccountError("Аккаунт не подключён")
+
+    async def _entity(self, chat_id: int):
+        self._need()
+        try:
+            return await self.client.get_entity(chat_id)
+        except ValueError:  # после перезапуска кэш сущностей пуст: подгружаем диалоги
+            await self.client.get_dialogs(limit=100)
+            try:
+                return await self.client.get_entity(chat_id)
+            except ValueError as exc:
+                raise AccountError("Чат не найден") from exc
+
+    @staticmethod
+    def _kind(m):
+        try:
+            if m.photo:
+                return "photo"
+            if m.sticker:
+                return "sticker_tgs" if m.sticker.mime_type == "application/x-tgsticker" else "sticker"
+            if m.gif:
+                return "gif"
+            if m.video or m.video_note:
+                return "video"
+            if m.voice:
+                return "voice"
+            if m.audio:
+                return "audio"
+            if m.document:
+                return "document"
+        except Exception:
+            pass
+        return ""
+
+    @staticmethod
+    def _mime(m):
+        if m.photo:
+            return "image/jpeg"
+        if m.document and m.document.mime_type:
+            return m.document.mime_type
+        return "application/octet-stream"
+
+    @staticmethod
+    def _filename(m):
+        if m.document:
+            for attr in m.document.attributes:
+                name = getattr(attr, "file_name", None)
+                if name:
+                    return name
+            return f"file_{m.id}"
+        return f"photo_{m.id}.jpg" if m.photo else f"media_{m.id}"
+
+    @staticmethod
+    def _size(m):
+        try:
+            if m.document and m.document.size:
+                return int(m.document.size)
+            if m.photo and m.photo.sizes:
+                return max(int(getattr(s, "size", 0) or 0) for s in m.photo.sizes)
+        except Exception:
+            pass
+        return 0
+
+    @staticmethod
+    def _keyboards(m):
+        """(inline-кнопки, кнопки reply-клавиатуры). Нажимаются только текстовые и callback."""
+        from telethon.tl import types
+        markup = getattr(m, "reply_markup", None)
+        inline = reply = None
+        if isinstance(markup, types.ReplyInlineMarkup):
+            inline = []
+            for row in markup.rows:
+                line = []
+                for b in row.buttons:
+                    item = {"text": b.text[:64], "type": "other"}
+                    if isinstance(b, types.KeyboardButtonCallback):
+                        item.update(type="callback", data=base64.b64encode(b.data).decode("ascii"))
+                    elif isinstance(b, types.KeyboardButtonUrl):
+                        item.update(type="url", url=b.url)
+                    line.append(item)
+                if line:
+                    inline.append(line)
+        elif isinstance(markup, types.ReplyKeyboardMarkup):
+            reply = [[{"text": b.text[:64]} for b in row.buttons] for row in markup.rows if row.buttons]
+        return inline or None, reply or None
+
+    async def dialogs(self, limit: int = 60):
+        self._need()
+        out = []
+        async for d in self.client.iter_dialogs(limit=max(1, min(limit, 100))):
+            kind = "bot" if (d.is_user and getattr(d.entity, "bot", False)) \
+                else "user" if d.is_user else "group" if d.is_group else "channel"
+            last = d.message
+            text = (getattr(last, "message", "") or "") if last else ""
+            if last and not text and getattr(last, "media", None):
+                text = "[медиа]"
+            out.append({"id": d.id, "name": d.name or "(без названия)", "kind": kind, "unread": d.unread_count,
+                        "last": text[:120], "date": int(d.date.timestamp()) if d.date else 0})
+        return out
+
+    async def history(self, chat_id: int, limit: int = 40, mark_read: bool = False):
+        entity = await self._entity(chat_id)
+        out = []
+        async for m in self.client.iter_messages(entity, limit=max(1, min(limit, 100))):
+            kind = self._kind(m)
+            inline, reply = self._keyboards(m)
+            out.append({"id": m.id, "date": int(m.date.timestamp()) if m.date else 0, "out": bool(m.out),
+                        "text": (m.message or "")[:4000], "edited": bool(m.edit_date),
+                        "reply_to": m.reply_to_msg_id or 0,
+                        "media": {"kind": kind, "mime": self._mime(m), "name": self._filename(m),
+                                  "size": self._size(m)} if kind else None,
+                        "inline": inline, "reply_kb": reply})
+        out.reverse()
+        if mark_read:
+            try:
+                await self.client.send_read_acknowledge(entity)
+            except Exception:
+                log.info("send_read_acknowledge не удался")
+        return out
+
+    async def media(self, chat_id: int, msg_id: int):
+        """(байты, mime, имя файла) вложения сообщения."""
+        entity = await self._entity(chat_id)
+        m = await self.client.get_messages(entity, ids=msg_id)
+        if not m or not m.media or not self._kind(m):
+            raise AccountError("Вложения нет")
+        if self._size(m) > self.MAX_MEDIA:
+            raise AccountError("Файл больше 30 МБ")
+        data = await self.client.download_media(m, file=bytes)
+        if not data:
+            raise AccountError("Не удалось скачать")
+        return data, self._mime(m), self._filename(m)
+
+    async def send_text(self, chat_id: int, text: str, reply_to: int = 0):
+        text = str(text or "").strip()
+        if not text:
+            raise AccountError("Пустое сообщение")
+        entity = await self._entity(chat_id)
+        sent = await self.client.send_message(entity, text[:4096], reply_to=reply_to or None, parse_mode=None)
+        return sent.id
+
+    async def send_file(self, chat_id: int, data: bytes, name: str, caption: str = ""):
+        if not data:
+            raise AccountError("Пустой файл")
+        if len(data) > self.MAX_UPLOAD:
+            raise AccountError("Файл больше 20 МБ")
+        import io
+        entity = await self._entity(chat_id)
+        buf = io.BytesIO(data)
+        buf.name = (name or "file")[:120]
+        sent = await self.client.send_file(entity, buf, caption=(caption or "")[:1000] or None)
+        return sent.id
+
+    async def click(self, chat_id: int, msg_id: int, data_b64: str):
+        """Нажатие inline-кнопки (callback). Возвращает ответ бота: {message, alert, url}."""
+        from telethon.errors import BotResponseTimeoutError
+        from telethon.tl.functions.messages import GetBotCallbackAnswerRequest
+        entity = await self._entity(chat_id)
+        try:
+            data = base64.b64decode(data_b64, validate=True)
+        except Exception as exc:
+            raise AccountError("Некорректная кнопка") from exc
+        try:
+            res = await self.client(GetBotCallbackAnswerRequest(peer=entity, msg_id=msg_id, data=data))
+        except BotResponseTimeoutError:
+            return {"message": "", "alert": False, "url": ""}
+        except Exception as exc:
+            raise AccountError(f"Кнопка не сработала: {exc}") from exc
+        return {"message": res.message or "", "alert": bool(res.alert), "url": getattr(res, "url", "") or ""}
+
+    async def mark_read(self, chat_id: int):
+        entity = await self._entity(chat_id)
+        await self.client.send_read_acknowledge(entity)
