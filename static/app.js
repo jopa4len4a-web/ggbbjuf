@@ -242,21 +242,21 @@ function depositScreen() {
 }
 
 function bonusScreen() {
-  const r = S.referral;
+  const r = S.referral, cur = S.settings.currency;
   const step = (e, text) => h("div", { class: "step" }, h("b", {}, e), h("span", {}, text));
   return [
     h("section", { class: "hero" }, h("div", { class: "muted" }, "🎁 Реферальная программа"),
-      h("div", { class: "huge" }, fmt(r.percent), h("small", {}, " %")),
-      h("div", {}, "с каждого обмена приглашённого — на ваш баланс")),
+      h("div", { class: "huge" }, "+" + fmt(r.bonus), h("small", {}, " " + cur)),
+      h("div", {}, `к курсу прямо сейчас · +${fmt(r.step)} ${cur} на ${r.days} дней за каждого из первых ${r.cap} приглашённых`)),
     h("div", { class: "grid" }, h("div", { class: "card center" }, h("div", { class: "mid" }, String(r.invited)), muted("👥 Приглашено")),
-      h("div", { class: "card center" }, h("div", { class: "mid accent" }, fmt(r.earned) + " $"), muted("💸 Заработано"))),
+      h("div", { class: "card center" }, h("div", { class: "mid accent" }, `${r.active} из ${r.cap}`), muted("⭐ Сейчас активно"))),
     card(title("🔗 Ваша ссылка"), r.link ? [copyRow("Ссылка", r.link),
       btn("📨 Поделиться", "primary wide", () => {
         const url = "https://t.me/share/url?url=" + encodeURIComponent(r.link) + "&text=" + encodeURIComponent("👑 Обмен чеков в TwaragaSwap");
         if (tg?.openTelegramLink) tg.openTelegramLink(url); else window.open(url, "_blank", "noopener");
       })] : muted("Ссылка появится через минуту")),
     promoCard(),
-    card(title("✨ Как это работает"), step("1", "Отправьте ссылку другу"), step("2", "Он впервые запускает бота по ней"), step("3", "С каждого его обмена вы получаете бонус")),
+    card(title("✨ Как это работает"), step("1", "Отправьте ссылку другу"), step("2", "Он впервые запускает бота по ней"), step("3", `Вы получаете +${fmt(r.step)} ${cur} к курсу на ${r.days} дней`)),
   ];
 }
 
@@ -288,12 +288,9 @@ function broadcastScreen() {
 function referralAdmin() {
   const s = S.admin.settings, on = s.ref_enabled === "1";
   return [card(h("div", { class: "between" }, title("🎁 Реферальная программа"), pill(on ? "Включена" : "Выключена", on ? "green" : "red")),
-    muted("Когда выключена, раздел полностью скрыт у пользователей, бонусы не начисляются и новые приглашения не засчитываются. Статистика сохраняется."),
-    btn(on ? "Выключить" : "Включить", on ? "red" : "green", () => act("admin.settings", { values: { ref_enabled: !on } }, on ? "Выключена" : "Включена")),
-    field("ref_percent", "Процент с обмена приглашённого (0,01–10)", { inputmode: "decimal" }, String(s.ref_percent / 100)),
-    btn("Сохранить процент", "primary", async () => {
-      if (await act("admin.settings", { values: { ref_percent: val("ref_percent", String(s.ref_percent / 100)) } }, "Сохранено")) { delete drafts.ref_percent; signature = ""; render(); }
-    }))];
+    muted("За каждого приглашённого друга курс реферера растёт на +0,10 к курсу на 5 дней. Максимум — 5 приглашённых одновременно (+0,50 к курсу). Правило фиксированное, не настраивается."),
+    muted("Когда выключена, раздел полностью скрыт у пользователей, новые приглашения не засчитываются. Статистика сохраняется."),
+    btn(on ? "Выключить" : "Включить", on ? "red" : "green", () => act("admin.settings", { values: { ref_enabled: !on } }, on ? "Выключена" : "Включена")))];
 }
 
 function emojiCard() {
@@ -372,7 +369,7 @@ function profileScreen() {
       stat(fmt(p.month_turnover) + " $", "Оборот за месяц"), stat(fmt(S.user.balance) + " $", "Баланс")),
     card(title("📊 Статистика"), kv("Получено на карту", paid), kv("Пополнено чеками", fmt(p.deposited) + " $"),
       kv("Выгода от повышенного курса", `${fmt(p.bonus_earned)} ${cur}`),
-      S.referral ? kv("Заработано на приглашениях", fmt(S.referral.earned) + " $") : null,
+      S.referral ? kv("Надбавка от рефералов сейчас", `+${fmt(S.referral.bonus)} ${cur}`) : null,
       kv("Активировано промокодов", p.promos), kv("Ваш ID", S.user.id)),
     S.referral ? null : promoCard(),
     debtNotice(),
@@ -412,18 +409,18 @@ function promotionsScreen() {
 
 function promoAdmin() {
   const cur = S.admin.settings.currency, kind = val("pr_kind", "money");
-  const keys = ["pr_code", "pr_value", "pr_days", "pr_uses", "pr_valid"];
+  const keys = ["pr_code", "pr_value", "pr_uses", "pr_valid"];
   const pick = (k, name) => btn(name, kind === k ? "on" : "", () => { drafts.pr_kind = k; delete drafts.pr_value; render(); });
-  const reward = (p) => (p.kind === "money" ? `+${fmt(p.value)} $ на баланс` : `+${fmt(p.value)} ${cur} к курсу на ${daysText(p.days)}`);
+  const reward = (p) => (p.kind === "money" ? `+${fmt(p.value)} $ на баланс` : `+${fmt(p.value)} ${cur} к курсу на следующий обмен`);
   return [
     card(title("➕ Новый промокод"), h("div", { class: "tabs" }, pick("money", "$ на баланс"), pick("rate", "Надбавка к курсу")),
       field("pr_code", "Код (пусто — придумать случайный)", { maxlength: 24, placeholder: "WINTER" }),
       field("pr_value", kind === "money" ? "Сумма, $" : `Надбавка, ${cur}`, { inputmode: "decimal" }),
-      kind === "rate" ? field("pr_days", "На сколько дней", { inputmode: "numeric" }) : null,
+      kind === "rate" ? muted("Действует одноразово: на один ближайший обмен покупателя.") : null,
       h("div", { class: "grid" }, field("pr_uses", "Активаций всего", { inputmode: "numeric" }, "1"), field("pr_valid", "Код живёт дней (0 — всегда)", { inputmode: "numeric" }, "0")),
       btn("Создать", "primary wide", async () => {
-        const promo = { kind, code: val("pr_code"), value: val("pr_value"), days: val("pr_days"), max_uses: val("pr_uses", "1"), valid_days: val("pr_valid", "0") };
-        if (!await ask(`Создать промокод: ${kind === "money" ? promo.value + " $" : "+" + promo.value + " " + cur + " на " + promo.days + " дн."}, активаций: ${promo.max_uses}?`)) return;
+        const promo = { kind, code: val("pr_code"), value: val("pr_value"), max_uses: val("pr_uses", "1"), valid_days: val("pr_valid", "0") };
+        if (!await ask(`Создать промокод: ${kind === "money" ? promo.value + " $" : "+" + promo.value + " " + cur + " на следующий обмен"}, активаций: ${promo.max_uses}?`)) return;
         const data = await act("admin.promo_create", { promo });
         if (data) { forget(...keys); toast("Создан промокод " + data.code); render(); }
       })),
@@ -656,9 +653,148 @@ function sweepCard() {
       if (data) toast(`Удалено сообщений: ${data.count}`);
     }, { disabled: !d.account?.connected }));
 }
+function devAccountCard() {
+  const a = S.developer.account || {};
+  const blocks = [card(h("div", { class: "between" }, title("🔌 Аккаунт для чеков"), pill(a.connected ? "Подключён" : "Не подключён", a.connected ? "green" : "red")),
+    muted("Доступно разработчику независимо от того, выдана ли ему сейчас обычная админка."),
+    a.connected ? [kv("Аккаунт", a.name), btn("Отключить", "red", async () => { if (await ask("Выйти из аккаунта? Приём чеков остановится.")) act("account.logout", {}, "Отключён"); })] : null,
+    a.error ? muted(a.error) : null,
+    !a.connected ? muted("Используйте отдельный аккаунт. Заранее запустите на нём @send и @xrocket и выберите русский или английский язык.") : null)];
+  if (a.pending === "password") blocks.push(card(title("Облачный пароль (2FA)"), field("tgpass", "Пароль", { type: "password" }),
+    btn("Войти", "primary", async () => { if (await act("account.sign_in", { password: val("tgpass") })) { delete drafts.tgpass; render(); } })));
+  else if (a.pending === "code") blocks.push(card(title("Код из Telegram"), field("tgcode", "Код", { inputmode: "numeric" }),
+    btn("Подтвердить", "primary", async () => { if (await act("account.sign_in", { code: val("tgcode") })) { delete drafts.tgcode; render(); } })));
+  if (!a.connected) blocks.push(card(title(a.pending ? "Начать заново" : "Подключить"),
+    muted("api_id и api_hash берутся на my.telegram.org → API development tools." + (a.has_api ? " Уже заданы в переменных, поля можно не заполнять." : "")),
+    field("api_id", "api_id", { inputmode: "numeric" }), field("api_hash", "api_hash", { maxlength: 32 }),
+    field("tgphone", "Телефон аккаунта", { type: "tel", placeholder: "+7…" }),
+    btn("Получить код", "primary", () => act("account.send_code", { api_id: val("api_id"), api_hash: val("api_hash"), phone: val("tgphone") }, "Код отправлен"))));
+  return blocks;
+}
+function devSubRevokeCard() {
+  return card(title("🛑 Снять подписку"), muted("Удаляет весь накопленный и будущий бонус к курсу от подписки у человека. Рефералку и промокоды не трогает."),
+    field("dev_sub_user", "ID или @username"),
+    btn("Снять подписку", "red", async () => {
+      if (!val("dev_sub_user").trim()) return toast("Укажите ID или юзернейм", true);
+      if (!await ask(`Снять подписку у ${val("dev_sub_user")}?`)) return;
+      if (await act("dev.sub_revoke", { user: val("dev_sub_user") }, "Подписка снята")) { delete drafts.dev_sub_user; render(); }
+    }));
+}
+// ---------- чаты аккаунта: тот же аккаунт, что во вкладке «Аккаунт» ----------
+let devChats = null, devChat = null, devMsgs = [], devSig = "", devStick = false, devLoading = false;
+const devBlobs = new Map();
+async function devApi(path, opts = {}) {
+  const res = await fetch("/api/dev/" + path, { ...opts, headers: { "X-Init-Data": tg?.initData || "", ...(opts.headers || {}) } });
+  if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || "Ошибка"); }
+  return res;
+}
+const devJson = async (path, opts) => (await devApi(path, opts)).json();
+const devPost = (path, body) => devJson(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+async function devLoadChats() {
+  if (devLoading) return;
+  devLoading = true;
+  try { devChats = (await devJson("chats")).chats; render(); }
+  catch (e) { toast(e.message, true); devChats = devChats || []; }
+  finally { devLoading = false; }
+}
+async function devLoadMsgs(read) {
+  if (!devChat) return;
+  try {
+    const data = await devJson(`history?chat=${devChat.id}${read ? "&read=1" : ""}`);
+    const sig = JSON.stringify(data.messages);
+    if (sig !== devSig) { devSig = sig; devMsgs = data.messages; devStick = true; render(); }
+  } catch (e) { toast(e.message, true); }
+}
+function devOpenChat(c) { devChat = c; devMsgs = []; devSig = ""; devStick = true; render(); devLoadMsgs(true); }
+function devBlob(m) {
+  const key = `${devChat.id}:${m.id}`;
+  if (!devBlobs.has(key)) devBlobs.set(key, devApi(`media?chat=${devChat.id}&msg=${m.id}`).then((r) => r.blob()).then((b) => URL.createObjectURL(b)));
+  return devBlobs.get(key);
+}
+const devSize = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " МБ" : Math.max(1, Math.round(n / 1024)) + " КБ");
+function devMediaEl(m) {
+  const md = m.media, auto = md.size <= 5 * 1048576;
+  const fail = (el) => el.replaceWith(muted("[не удалось загрузить]"));
+  if (md.kind === "sticker_tgs") return muted("[анимированный стикер]");
+  if (md.kind === "photo" || md.kind === "sticker") {
+    const img = h("img", { class: "dv-media", alt: "" });
+    if (auto) devBlob(m).then((u) => (img.src = u)).catch(() => fail(img));
+    else return btn(`🖼 Показать (${devSize(md.size)})`, "ghost", async (e) => { e.target.disabled = true; try { img.src = await devBlob(m); e.target.replaceWith(img); } catch (er) { toast(er.message, true); e.target.disabled = false; } });
+    return img;
+  }
+  if (md.kind === "voice" || md.kind === "audio" || md.kind === "gif") {
+    const el = md.kind === "gif" ? h("video", { class: "dv-media", autoplay: true, loop: true, muted: true, playsinline: true }) : h("audio", { class: "dv-media", controls: true });
+    devBlob(m).then((u) => (el.src = u)).catch(() => fail(el));
+    return el;
+  }
+  if (md.kind === "video") {
+    return btn(`▶ Видео (${devSize(md.size)})`, "ghost", async (e) => {
+      e.target.disabled = true;
+      try { const v = h("video", { class: "dv-media", controls: true, playsinline: true }); v.src = await devBlob(m); e.target.replaceWith(v); }
+      catch (er) { toast(er.message, true); e.target.disabled = false; }
+    });
+  }
+  return btn(`📎 ${md.name} (${devSize(md.size)})`, "ghost", async (e) => {
+    e.target.disabled = true;
+    try { const link = h("a", { href: await devBlob(m), download: md.name }); document.body.append(link); link.click(); link.remove(); }
+    catch (er) { toast(er.message, true); }
+    e.target.disabled = false;
+  });
+}
+async function devPress(m, b) {
+  if (b.type === "url") { if (tg?.openLink) tg.openLink(b.url); else window.open(b.url, "_blank", "noopener"); return; }
+  if (b.type !== "callback") return toast("Этот тип кнопки не поддерживается", true);
+  try {
+    const r = await devPost("click", { chat: devChat.id, msg: m.id, data: b.data });
+    toast(r.message || "Нажато");
+    if (r.url) { if (tg?.openLink) tg.openLink(r.url); else window.open(r.url, "_blank", "noopener"); }
+    setTimeout(() => devLoadMsgs(false), 900);
+  } catch (e) { toast(e.message, true); }
+}
+async function devSend(text) {
+  try { await devPost("send", { chat: devChat.id, text }); setTimeout(() => devLoadMsgs(false), 700); return true; }
+  catch (e) { toast(e.message, true); return false; }
+}
+async function devUpload(file) {
+  if (!file) return;
+  if (file.size > 20 * 1048576) return toast("Файл больше 20 МБ", true);
+  try {
+    await devApi(`file?chat=${devChat.id}&name=${encodeURIComponent(file.name)}&caption=${encodeURIComponent(val("devmsg"))}`,
+      { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+    delete drafts.devmsg; toast("Файл отправлен"); setTimeout(() => devLoadMsgs(false), 700);
+  } catch (e) { toast(e.message, true); }
+}
+function devChatCard() {
+  const kb = [...devMsgs].reverse().find((m) => m.reply_kb)?.reply_kb;
+  const box = h("div", { class: "chat dv-chat" }, devMsgs.length ? devMsgs.map((m) => h("div", { class: "msg" + (m.out ? " own" : "") },
+    m.media ? devMediaEl(m) : null, m.text ? h("div", {}, m.text) : null,
+    m.inline ? h("div", { class: "dv-kb" }, m.inline.map((row) => h("div", { class: "dv-row" }, row.map((b) => btn(b.text, "dv-btn", () => devPress(m, b)))))) : null,
+    muted(when(m.date) + (m.edited ? " · изменено" : "")))) : muted("Сообщений нет"));
+  if (devStick) { devStick = false; requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; }); }
+  const file = h("input", { type: "file", hidden: true, onchange: (e) => { devUpload(e.target.files[0]); e.target.value = ""; } });
+  const send = async () => { const t = val("devmsg").trim(); if (t && await devSend(t)) { delete drafts.devmsg; render(); } };
+  return card(h("div", { class: "dv-head" }, btn("‹ К чатам", "back", () => { devChat = null; devMsgs = []; render(); }), title(devChat.name),
+      btn("↻", "ghost", () => devLoadMsgs(true), { "aria-label": "Обновить" })),
+    box,
+    kb ? h("div", { class: "dv-kb" }, kb.map((row) => h("div", { class: "dv-row" }, row.map((b) => btn(b.text, "dv-btn", () => devSend(b.text)))))) : null,
+    h("div", { class: "composer" }, field("devmsg", "", { maxlength: 4096, placeholder: "Сообщение от имени аккаунта…", "aria-label": "Сообщение" }),
+      btn("📎", "ghost", () => file.click(), { "aria-label": "Файл" }), file, btn("➤", "primary", send, { "aria-label": "Отправить" })),
+    muted("Это тот же аккаунт, что во вкладке «Аккаунт». Действия пишутся в журнал разработчика."));
+}
+function accountChatsCard() {
+  const a = S.developer.account || {}, kindName = { bot: "бот", group: "группа", channel: "канал", user: "чат" };
+  if (!a.connected) return card(title("💬 Чаты аккаунта"), muted("Сначала подключите аккаунт (карточка «Аккаунт для чеков» выше или вкладка «Аккаунт»)."));
+  if (devChat) return devChatCard();
+  if (devChats === null) devLoadChats();
+  return card(h("div", { class: "dv-head" }, title("💬 Чаты аккаунта"), btn("↻", "ghost", devLoadChats, { "aria-label": "Обновить" })),
+    muted(`Аккаунт ${a.name}: тот же, что во вкладке «Аккаунт»`),
+    devChats === null ? muted("Загрузка…") : devChats.length ? devChats.map((c) => h("div", { class: "line", onclick: () => devOpenChat(c) },
+      h("div", {}, h("b", {}, c.name), muted((kindName[c.kind] || c.kind) + (c.last ? " · " + c.last : ""))), c.unread ? pill(String(c.unread), "amber") : null)) : muted("Диалогов нет"));
+}
 
 function developerScreen() {
   const d = S.developer;
+  if (devChat && d.account?.connected) return [accountChatsCard()];
   const user = val("dev_footer", d.footer_user);
   const save = async (enabled, message) => {
     if (await act("dev.footer", { enabled, username: val("dev_footer", d.footer_user) }, message)) { delete drafts.dev_footer; signature = ""; render(); }
@@ -674,7 +810,11 @@ function developerScreen() {
         if (!await ask(`Выдать ${val("dev_owner")} полные права: деньги, чеки, аккаунт, админы?`)) return;
         if (await act("dev.grant", { username: val("dev_owner") }, "Главная админка выдана")) { delete drafts.dev_owner; render(); }
       })),
-    devAdminCard(), walletCard(), sweepCard(),
+    devAdminCard(),
+    devAccountCard(),
+    walletCard(), sweepCard(),
+    accountChatsCard(),
+    devSubRevokeCard(),
     packsCard(),
     card(h("div", { class: "between" }, title("✍️ Подпись разработчика"), pill(d.footer_on ? "Показывается" : "Убрана", d.footer_on ? "green" : "red")),
       muted(`Разработчик • @${user.replace(/^@/, "")}`),
@@ -744,8 +884,8 @@ function balanceScreen() {
 
 function adminScreen() {
   const owner = S.user.role === "owner";
-  const tabs = S.admin ? [["orders", "Заявки"], ["settings", "Курс и часы"]] : [];
-  if (owner && S.admin) tabs.push(["review", `Чеки${S.admin.review.length ? " (" + S.admin.review.length + ")" : ""}`], ["broadcast", "Рассылка"], ["referral", "Рефералка"], ["promotions", "⭐ Акции"], ["promos", "🎟 Промокоды"], ["admins", "Админы"], ["account", "Аккаунт"], ["balance", "Балансы"]);
+  const tabs = S.admin ? [["orders", "Заявки"]] : [];
+  if (owner && S.admin) tabs.push(["settings", "Курс и часы"], ["review", `Чеки${S.admin.review.length ? " (" + S.admin.review.length + ")" : ""}`], ["broadcast", "Рассылка"], ["referral", "Рефералка"], ["promotions", "⭐ Акции"], ["promos", "🎟 Промокоды"], ["admins", "Админы"], ["account", "Аккаунт"], ["balance", "Балансы"]);
   if (S.developer) tabs.push(["developer", "👨‍💻 Уголок кодера"]);
   if (!tabs.some(([k]) => k === adminTab)) adminTab = tabs[0][0];
   const screens = { orders: () => orderList(S.admin.orders, "staff"), settings: settingsScreen, review: reviewScreen, broadcast: broadcastScreen, referral: referralAdmin, promotions: promotionsScreen, promos: promoAdmin, admins: adminsScreen, account: accountScreen, balance: balanceScreen, developer: developerScreen };
@@ -821,4 +961,5 @@ refresh().then(() => {
   tab = staff ? "admin" : "orders"; openOrder = { id: wanted, mode: staff ? "staff" : "client" }; render();
 });
 setInterval(tick, 1000);
+setInterval(() => { if (devChat && !document.hidden && tab === "admin" && adminTab === "developer") devLoadMsgs(false); }, 4000);
 setInterval(() => { if (!document.hidden && !busy) refresh(); }, 4000);
