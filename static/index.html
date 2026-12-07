@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <title>TwaragaSwap</title>
+  <link rel="icon" href="/static/logo.png?v=9">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/static/app.css?v=9">
+  <link rel="stylesheet" href="/static/devchat.css?v=2">
+  <script src="/static/app.js?v=9" defer></script>
+  <script src="/static/wallet.js?v=9" defer></script>
+</head>
+<body>
+  <!-- Фон для падающего снега -->
+  <div id="snow-container"></div>
+
+  <header>
+    <div class="brand"><img class="mark" src="/static/logo.png?v=9" alt=""> TwaragaSwap</div>
+    <div id="status" class="pill">…</div>
+  </header>
+
+  <!-- Гирлянда -->
+  <div id="garland-container">
+    <svg viewBox="0 0 1000 100" preserveAspectRatio="none">
+      <!-- Провод (провисает дугой) -->
+      <path d="M 0,10 C 200,90 800,90 1000,10" fill="none" stroke="#2a2a30" stroke-width="3"/>
+      
+      <!-- Лампочки (позиции подобраны под кривую) -->
+      <circle cx="50" cy="31" r="6" class="bulb white glow" />
+      <circle cx="130" cy="44" r="6" class="bulb gold glow" />
+      <circle cx="210" cy="55" r="6" class="bulb off" />
+      <circle cx="290" cy="63" r="6" class="bulb white" />
+      <circle cx="370" cy="68" r="6" class="bulb off" />
+      <circle cx="450" cy="70" r="6" class="bulb gold" />
+      <circle cx="500" cy="70" r="6" class="bulb white glow" />
+      <circle cx="550" cy="70" r="6" class="bulb off" />
+      <circle cx="630" cy="68" r="6" class="bulb gold" />
+      <circle cx="710" cy="63" r="6" class="bulb off" />
+      <circle cx="790" cy="55" r="6" class="bulb white" />
+      <circle cx="870" cy="44" r="6" class="bulb gold glow" />
+      <circle cx="950" cy="31" r="6" class="bulb white" />
+    </svg>
+  </div>
+
+  <main id="view"><p class="muted center">Загрузка…</p></main>
+  <nav id="nav" hidden></nav>
+  <div id="toast" role="alert" hidden></div>
+</body>
+</html>
