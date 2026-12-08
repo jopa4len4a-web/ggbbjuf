@@ -14,9 +14,8 @@ ASSET = "USDT"
 
 # У CryptoBot и xRocket разные команды для старта создания чека:
 # CryptoBot понимает /checks (полностью рабочий сценарий, не трогаем).
-# xRocket на /checks открывает только список личных чеков без сразу нужной кнопки,
-# а на /cheque уходит прямо в создание чека.
-START_CMD = {"cryptobot": "/checks", "xrocket": "/cheque"}
+# xRocket понимает /cheques (во множественном числе) — на неё и уходим в создание чека.
+START_CMD = {"cryptobot": "/checks", "xrocket": "/cheques"}
 
 # Обновили регулярки: добавили "сколько", "create check" и т.д.
 AMOUNT_ASK = re.compile(r"сумм|amount|введите|enter|сколько", re.I)
