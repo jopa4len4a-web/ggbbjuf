@@ -24,7 +24,9 @@ AMOUNT_ASK = re.compile(r"сумм|amount|введите|enter|сколько", 
 # на одного получателя, как в CryptoBot.
 PERSONAL_BTN = re.compile(r"персональн|personal", re.I)
 CHEQUE_BTN = re.compile(r"создать чек|cheque|create check|check", re.I)
-CONFIRM_BTN = re.compile(r"создать|create|подтверд|confirm|далее|next|continue|выпустить", re.I)
+# "подтвер" — общий префикс и для "Подтвердить" (CryptoBot), и для "Подтверждаю" (xRocket):
+# у них разные основы (подтверД- / подтверЖД-), отдельная частица "подтверд" вторую не ловит.
+CONFIRM_BTN = re.compile(r"создать|create|подтвер|confirm|далее|next|continue|выпустить", re.I)
 ASSET_BTN = re.compile(rf"\b{ASSET}\b", re.I)
 
 
