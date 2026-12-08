@@ -1,0 +1,639 @@
+"use strict";
+const tg = window.Telegram?.WebApp;
+const view = document.getElementById("view");
+const drafts = {};
+let S = null, tab = "swap", adminTab = "orders", openOrder = null, busy = false;
+let skew = 0, signature = "", requestKey = newKey(), version = 0;
+
+function newKey() { return crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(); }
+
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+  }
+  el.append(...children.flat().filter((c) => c !== null && c !== false && c !== undefined));
+  return el;
+}
+const card = (...c) => h("div", { class: "card" }, ...c);
+const muted = (t) => h("div", { class: "muted" }, t);
+const title = (t) => h("h2", {}, t);
+const kv = (k, v) => h("div", { class: "kv" }, h("span", {}, k), h("span", {}, String(v)));
+const pill = (t, c = "") => h("span", { class: "pill " + c }, t);
+const btn = (text, cls, fn, extra = {}) => h("button", { class: cls, type: "button", onclick: fn, ...extra }, text);
+
+function fmt(units) {
+  const sign = units < 0 ? "-" : "", n = Math.abs(units), frac = n % 100;
+  const whole = String(Math.floor(n / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return sign + whole + (frac ? "," + String(frac).padStart(2, "0") : "");
+}
+function parseUnits(text) {
+  const t = String(text || "").replace(/\s/g, "").replace(",", ".");
+  if (!/^\d{1,10}(\.\d{1,2})?$/.test(t)) return null;
+  const [a, b = ""] = t.split(".");
+  return Number(a) * 100 + Number(b.padEnd(2, "0"));
+}
+const when = (ts) => new Date(ts * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const who = (u) => (u.username ? "@" + u.username : u.name || "ID " + u.id);
+
+function field(key, label, attrs = {}, initial = "") {
+  if (!(key in drafts) && initial !== "") attrs.value = initial;
+  const input = h("input", { "data-key": key, autocomplete: "off", ...attrs });
+  if (key in drafts) input.value = drafts[key];
+  input.addEventListener("input", () => { drafts[key] = input.value; input.dispatchEvent(new CustomEvent("draft")); });
+  return h("label", {}, label, input);
+}
+const val = (key, fallback = "") => (key in drafts ? drafts[key] : fallback);
+
+function toast(text, error = false) {
+  const t = document.getElementById("toast");
+  t.textContent = text; t.className = error ? "err" : ""; t.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.hidden = true), 4500);
+}
+function ask(text) {
+  return new Promise((resolve) => {
+    if (tg?.initData && tg.isVersionAtLeast?.("6.2")) tg.showConfirm(text.slice(0, 256), resolve);
+    else resolve(window.confirm(text));
+  });
+}
+
+async function api(path, body) {
+  const res = await fetch("/api/" + path, {
+    method: body ? "POST" : "GET",
+    headers: { "X-Init-Data": tg?.initData || "", "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({ error: "Сервер не отвечает" }));
+  if (!res.ok) { const e = new Error(data.error || "Ошибка"); e.status = res.status; throw e; }
+  return data;
+}
+function apply(state) {
+  S = state; skew = state.now - Date.now() / 1000;
+  const sig = JSON.stringify({ ...state, now: 0 });
+  if (sig !== signature) { signature = sig; render(); }
+}
+async function act(name, body, success) {
+  if (busy) return null;
+  busy = true; version++;
+  document.body.style.cursor = "progress";
+  try {
+    const data = await api(name, body);
+    if (success) toast(success);
+    tg?.HapticFeedback?.notificationOccurred?.("success");
+    signature = ""; apply(data.state);
+    return data;
+  } catch (e) {
+    if (e.message === "RATE_CONFIRM") {
+      busy = false;
+      if (await ask("Курс меняется больше чем на 20%. Точно сохранить?"))
+        return act(name, { ...body, values: { ...body.values, confirm_rate: true } }, success);
+      return null;
+    }
+    toast(e.message, true);
+    tg?.HapticFeedback?.notificationOccurred?.("error");
+    refresh();
+    return null;
+  } finally { busy = false; document.body.style.cursor = ""; }
+}
+async function refresh() {
+  const v = version;
+  try {
+    const state = await api("state");
+    const key = document.activeElement?.dataset?.key;
+    if (S && key && !key.startsWith("msg")) return;
+    if (v === version) apply(state);
+  } catch (e) {
+    if (!S) view.replaceChildren(card(title("Не удалось открыть"), muted(e.message)));
+  }
+}
+
+const ORDER_STATUS = { new: ["Ждёт менеджера", "blue"], active: ["В работе", "amber"], done: ["Завершена", "green"], cancelled: ["Отменена", "red"] };
+const PAY_STATUS = { sent: ["Ждём ответ", "amber"], received: ["Пришло", "green"], disputed: ["Спор", "soft-red"], lost: ["Не дошла", "soft-red"], void: ["Отменена", ""] };
+const DEP_STATUS = { queued: ["В очереди", "blue"], processing: ["Проверяется", "amber"], credited: ["Зачислен", "green"], failed: ["Не принят", "red"], review: ["На проверке", "amber"] };
+
+const ICONS = {
+  swap: "M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7",
+  plus: "M12 5v14M5 12h14",
+  list: "M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",
+  gear: "M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5",
+  gift: "M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7C9 7 7 6 7 4.5S9.5 2.5 12 7c2.5-4.5 5-4 5-2.5S15 7 12 7z",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c.7-4 3.6-5.5 7.5-5.5s6.8 1.5 7.5 5.5",
+  empty: "M4 13l2.5-8h11L20 13v6H4zM4 13h5l1 2h4l1-2h5",
+};
+function icon(name) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+const empty = (text) => h("div", { class: "empty" }, icon("empty"), muted(text));
+function bar(parts, cls = "bar") {
+  const el = h("div", { class: cls });
+  for (const [share, color] of parts) {
+    const seg = h("i", { class: color });
+    seg.style.width = Math.max(0, Math.min(100, share * 100)) + "%";
+    el.append(seg);
+  }
+  return el;
+}
+function copyRow(label, value) {
+  return h("button", { class: "copy", type: "button", onclick: async () => {
+    try { await navigator.clipboard.writeText(value); toast("Скопировано: " + label.toLowerCase()); }
+    catch { toast("Не удалось скопировать, выделите вручную", true); }
+  } }, h("span", {}, label), h("b", {}, value), h("em", {}, "копировать"));
+}
+
+// ---------- РОЗЫГРЫШИ ДЛЯ КЛИЕНТОВ ----------
+function giveawayBanner() {
+  const g = S.giveaway;
+  if (!g) return null;
+  return h("div", { class: "giveaway-banner", onclick: () => go("giveaway") },
+    h("div", {}, 
+      h("div", { class: "title" }, "🎄 " + g.title),
+      h("div", { class: "subtitle" }, "Жми, чтобы узнать правила и призы!")
+    ),
+    h("div", { class: "arrow" }, "›")
+  );
+}
+
+function giveawayClientScreen() {
+  const g = S.giveaway;
+  if (!g) return [card(muted("Розыгрыш не найден"))];
+  
+  const lines = g.rules.split("\n").map(l => l.trim()).filter(l => l);
+  const blocks = [];
+  let currentBlock = null;
+
+  lines.forEach(line => {
+    // Игнорируем строки, которые состоят ТОЛЬКО из эмодзи и пробелов
+    if (/^[\p{Emoji}\s]+$/u.test(line)) return;
+
+    const isTitle = line.endsWith(":") || /^[А-ЯЁ\s\-]+:/.test(line) || line.toLowerCase().includes("как это работает") || line.toLowerCase().includes("призы за") || line.toLowerCase().includes("гранд-финал");
+    const isPrize = line.includes("место") && !isTitle;
+
+    if (isTitle) {
+      currentBlock = { title: line, items: [] };
+      blocks.push(currentBlock);
+    } else if (isPrize) {
+      if (!currentBlock) { currentBlock = { title: "Награды", items: [] }; blocks.push(currentBlock); }
+      
+      const numMatch = line.match(/(\d+)/);
+      const placeNum = numMatch ? parseInt(numMatch[0]) : 0;
+      
+      // Вытаскиваем всё, что идет после "место" (с пробелом или тире, или без)
+      let prizeText = line.replace(/.*?место\s*[-—]?\s*/, "").trim();
+      if (!prizeText) prizeText = "Приз"; 
+      
+      let type = "default";
+      if (placeNum === 1) type = "gold";
+      else if (placeNum === 2) type = "silver";
+      else if (placeNum === 3) type = "bronze";
+      
+      currentBlock.items.push({ type: "prize", place: `${placeNum} место`, prize: prizeText, cssClass: type });
+    } else {
+      if (!currentBlock) { currentBlock = { title: "📜 Детали", items: [] }; blocks.push(currentBlock); }
+      currentBlock.items.push({ type: "text", text: line });
+    }
+  });
+
+  const renderedBlocks = blocks.map(block => {
+    return h("div", { class: "rules-section" },
+      block.title ? h("div", { class: "rules-section-title" }, block.title.replace(/\*/g, '')) : null,
+      ...block.items.map(item => {
+        if (item.type === "text") {
+          const parts = item.text.split(/(\*\*.*?\*\*)/g).map(p => p.startsWith("**") ? h("b", {}, p.slice(2, -2)) : p);
+          return h("div", { class: "rules-p" }, ...parts);
+        } else {
+          return h("div", { class: "prize-row " + item.cssClass },
+            h("div", { class: "prize-icon" }, item.cssClass === "gold" ? "🥇" : item.cssClass === "silver" ? "🥈" : item.cssClass === "bronze" ? "🥉" : "🎁"),
+            h("div", { class: "prize-text" },
+              h("span", { class: "prize-place" }, item.place),
+              h("span", { class: "prize-name" }, item.prize)
+            )
+          );
+        }
+      })
+    );
+  });
+
+  const currentTop = g.current_top || [];
+
+  return [
+    btn("‹ Назад", "back", () => go("swap")),
+    h("section", { class: "hero", style: "text-align: center; align-items: center;" }, 
+      h("div", { class: "huge", style: "font-size: 60px; margin-bottom: -10px;" }, "🎄"),
+      h("div", { class: "mid", style: "color: #d4af37;" }, g.title)
+    ),
+    
+    card(title("🔥 Битва за призы (Текущий этап)"), 
+      currentTop.length ? currentTop.map((u, i) => {
+        const place = i + 1;
+        const medal = place === 1 ? "🥇" : place === 2 ? "🥈" : place === 3 ? "🥉" : `${place}.`;
+        const isMe = u.user_id === S.user.id;
+        return h("div", { class: "rank" + (isMe ? " me" : "") },
+          h("b", {}, medal),
+          h("span", {}, u.name + (isMe ? " (вы)" : ""), muted(`Оборот: ${fmt(u.turnover)} $`)),
+          h("em", {}, place <= 3 ? "🏆" : "")
+        );
+      }) : empty("Пока никто не сделал оборот на этом этапе. Будь первым!")
+    ),
+
+    card(h("div", { class: "between" }, title("📜 Правила"), pill("Активно", "green")),
+      h("div", { class: "rules-container" }, ...renderedBlocks)
+    ),
+    
+    card(title("🏆 Прошлые победители"), g.winners.length ? g.winners.map(w => {
+      const medal = w.place === 1 ? "🥇" : w.place === 2 ? "🥈" : w.place === 3 ? "🥉" : `${w.place}.`;
+      return h("div", { class: "winner-row" },
+        h("div", { style: "display:flex; align-items:center; gap:10px;" },
+          h("div", { class: "winner-place" }, medal),
+          h("div", { class: "winner-name" }, w.name || ("ID " + w.user_id), muted(`Этап ${w.stage}`))
+        ),
+        h("div", { class: "winner-prize" }, w.prize_text)
+      );
+    }) : empty("Победители появятся после завершения первого этапа!")),
+    btn("🚀 Участвовать в марафоне", "primary wide", () => go("swap"), { style: "margin-top: 10px; box-shadow: 0 8px 24px rgba(212,175,55,0.3); color: #101012; font-weight: 900;" })
+  ];
+}
+
+// ---------- ОСНОВНЫЕ ЭКРАНЫ ----------
+function swapScreen() {
+  const s = S.settings, rate = Number(s.rate), bal = S.user.balance, min = +s.min_usd;
+  const out = h("div", { class: "big accent" });
+  const hint = h("div", { class: "hint" });
+  const submit = btn("Обменять", "primary wide", createOrder, { id: "swap-btn" });
+  const amount = field("usd", "Отдаёте, $", { inputmode: "decimal", placeholder: "0", class: "amount" });
+  function recalc() {
+    const usd = parseUnits(val("usd"));
+    out.textContent = (usd && rate ? fmt(Math.floor((usd * rate) / 100)) : "0") + " " + s.currency;
+    let problem = "";
+    if (!S.open) problem = S.closed_reason;
+    else if (usd === null) problem = val("usd") ? "Введите число" : "";
+    else if (usd < min) problem = `Минимальный ордер ${fmt(min)} $`;
+    else if (usd > +s.max_usd) problem = `Максимальный ордер ${fmt(+s.max_usd)} $`;
+    else if (usd > bal) problem = "Недостаточно средств, пополните баланс чеком";
+    hint.textContent = problem;
+    submit.disabled = !S.open || !usd || !!problem;
+  }
+  amount.querySelector("input").addEventListener("draft", recalc);
+  recalc();
+  const chip = (text, units) => btn(text, "chip", () => { drafts.usd = String(units / 100); render(); });
+  return [
+    h("section", { class: "hero" }, h("div", { class: "muted" }, "💎 Ваш баланс"),
+      h("div", { class: "huge" }, fmt(bal), h("small", {}, " $")),
+      h("div", { class: "between" }, h("span", { class: "rate" }, rate ? `1 $ = ${fmt(rate)} ${s.currency}` : "Курс не задан"),
+        btn("＋ Пополнить", "light", () => go("deposit"))),
+      +s.rate > +s.base_rate ? muted(`⭐ Ваш повышенный курс: базовый ${fmt(+s.base_rate)} + ${fmt(s.rate - s.base_rate)}`) : null),
+    debtNotice(),
+    giveawayBanner(),
+    !S.open && h("div", { class: "notice" }, h("b", {}, "Обмен сейчас закрыт"), muted(S.closed_reason)),
+    card(amount,
+      h("div", { class: "chips" }, chip(`${fmt(min)} $`, min), chip("50 $", 5000), chip("100 $", 10000), chip("Всё", bal)),
+      h("div", { class: "result" }, muted("Вы получите"), out)),
+    card(title("🏦 Куда перевести"), savedChips(),
+      field("phone", "Номер телефона", { type: "tel", placeholder: "+7 900 000-00-00", maxlength: 24 }),
+      field("bank", "Банк", { placeholder: "Название банка", maxlength: 60 }),
+      field("fio", "ФИО получателя", { placeholder: "Иванов Иван Иванович", maxlength: 100 })),
+    hint, submit,
+    subscriptionBlock(),
+    supportCard(),
+  ];
+}
+const digitsOf = (v) => String(v || "").replace(/[^\d]/g, "");
+function savedChips() {
+  if (!S.requisites?.length) return null;
+  return h("div", { class: "saved" }, muted("Сохранённые реквизиты"), S.requisites.map((r) => h("div", { class: "saved-row" },
+    btn(`${r.bank} · …${digitsOf(r.phone).slice(-4)}`, "chip", () => { drafts.phone = r.phone; drafts.bank = r.bank; drafts.fio = r.fio; render(); }),
+    btn("✕", "chip", async () => { if (await ask(`Удалить реквизиты ${r.bank}, ${r.fio}?`)) act("req.delete", { id: r.id }, "Удалено"); }))));
+}
+function debtNotice() {
+  return S.user.debt > 0 ? h("div", { class: "notice" }, h("b", {}, "⚠️ У вас есть долг"), muted("С вами скоро свяжутся по поводу него.")) : null;
+}
+function supportCard() {
+  if (!S.support) return null;
+  const link = "https://t.me/" + S.support;
+  return card(title("🛟 Поддержка"), muted("Вопросы по обмену, чекам и заявкам"),
+    btn("Написать @" + S.support, "primary wide", () => { if (tg?.openTelegramLink) tg.openTelegramLink(link); else window.open(link, "_blank", "noopener"); }));
+}
+async function createOrder() {
+  const rate = S.settings.rate, usd = parseUnits(val("usd"));
+  const total = fmt(Math.floor((usd * rate) / 100));
+  const ok = await ask(`Обменять ${fmt(usd)} $ → ${total} ${S.settings.currency}\n${val("bank")}, ${val("phone")}\n${val("fio")}`);
+  if (!ok) return;
+  const data = await act("order.create", { usd: val("usd"), phone: val("phone"), bank: val("bank"), fio: val("fio"), rate, key: requestKey }, "Заявка отправлена");
+  if (data && !(S.requisites || []).some((r) => digitsOf(r.phone) === digitsOf(val("phone")) && r.bank.toLowerCase() === val("bank").trim().toLowerCase())
+      && (S.requisites || []).length < 3 && await ask("Сохранить эти реквизиты для следующего раза?")) {
+    await act("req.save", { phone: val("phone"), bank: val("bank"), fio: val("fio") }, "Реквизиты сохранены");
+  }
+  if (data) { delete drafts.usd; requestKey = newKey(); tab = "orders"; openOrder = { id: data.order_id, mode: "client" }; render(); }
+}
+
+function depositScreen() {
+  const step = (n, text) => h("div", { class: "step" }, h("b", {}, n), h("span", {}, text));
+  return [
+    card(title("🧾 Пополнить чеком"),
+      step("1", "Создайте чек в @send или @xrocket в USDT"),
+      step("2", "Без пароля, подписок и других условий"),
+      step("3", "Вставьте ссылку — деньги придут на баланс"),
+      field("link", "Ссылка на чек", { placeholder: "https://t.me/send?start=CQ…", inputmode: "url" }),
+      !S.deposits_ready && h("div", { class: "notice" }, "Приём чеков временно недоступен"),
+      btn("Проверить и зачислить", "primary wide", async () => {
+        if (await act("deposit", { link: val("link") }, "Чек принят в проверку")) { delete drafts.link; render(); }
+      }, { disabled: !S.deposits_ready })),
+    card(title("📂 Мои чеки"), S.deposits.length ? S.deposits.map((d) =>
+      h("div", { class: "line" }, h("div", {}, h("b", {}, d.provider === "xrocket" ? "xRocket" : "CryptoBot"), muted(`#${d.id} · ${when(d.created)}`),
+        d.status === "failed" && d.note ? muted(d.note) : null),
+        pill(DEP_STATUS[d.status][0] + (d.status === "credited" ? ` +${fmt(d.usd)} $` : ""), DEP_STATUS[d.status][1]))) : empty("Здесь появятся ваши чеки")),
+  ];
+}
+
+function bonusScreen() {
+  const r = S.referral, cur = S.settings.currency;
+  const step = (e, text) => h("div", { class: "step" }, h("b", {}, e), h("span", {}, text));
+  return [
+    h("section", { class: "hero" }, h("div", { class: "muted" }, "🎁 Реферальная программа"),
+      h("div", { class: "huge" }, "+" + fmt(r.bonus), h("small", {}, " " + cur)),
+      h("div", {}, `к курсу прямо сейчас · +${fmt(r.step)} ${cur} на ${r.days} дней за каждого из первых ${r.cap} приглашённых`)),
+    h("div", { class: "grid" }, h("div", { class: "card center" }, h("div", { class: "mid" }, String(r.invited)), muted("👥 Приглашено")),
+      h("div", { class: "card center" }, h("div", { class: "mid accent" }, `${r.active} из ${r.cap}`), muted("⭐ Сейчас активно"))),
+    card(title("🔗 Ваша ссылка"), r.link ? [copyRow("Ссылка", r.link),
+      btn("📨 Поделиться", "primary wide", () => {
+        const url = "https://t.me/share/url?url=" + encodeURIComponent(r.link) + "&text=" + encodeURIComponent("👑 Обмен чеков в TwaragaSwap");
+        if (tg?.openTelegramLink) tg.openTelegramLink(url); else window.open(url, "_blank", "noopener");
+      })] : muted("Ссылка появится через минуту")),
+    promoCard(),
+    card(title("✨ Как это работает"), step("1", "Отправьте ссылку другу"), step("2", "Он впервые запускает бота по ней"), step("3", `Вы получаете +${fmt(r.step)} ${cur} к курсу на ${r.days} дней`)),
+  ];
+}
+
+function broadcastScreen() {
+  const b = S.admin.broadcast, running = b?.status === "running";
+  const input = h("textarea", { "data-key": "bc_text", rows: 7, maxlength: 3500, placeholder: "🔥 Новый курс уже в приложении!" });
+  input.value = val("bc_text");
+  input.addEventListener("input", () => (drafts.bc_text = input.value));
+  const check = h("input", { type: "checkbox" });
+  check.checked = val("bc_button", true);
+  check.addEventListener("change", () => (drafts.bc_button = check.checked));
+  const body = () => ({ text: val("bc_text"), button: val("bc_button", true) });
+  return [
+    card(title("📣 Новая рассылка"), h("label", {}, "Текст сообщения", input),
+      h("label", { class: "check" }, check, "Кнопка «Открыть TwaragaSwap»"),
+      btn("👀 Отправить себе для проверки", "ghost", () => act("admin.broadcast_test", body(), "Отправлено вам в бот")),
+      btn("🚀 Разослать всем", "primary wide", async () => {
+        if (await ask(`Отправить сообщение всем пользователям (${S.admin.totals.users})?`))
+          if (await act("admin.broadcast", body(), "Рассылка запущена")) { delete drafts.bc_text; render(); }
+      }, { disabled: running }),
+      muted("Фото или видео: отправьте боту команду /broadcast.")),
+    b ? card(h("div", { class: "between" }, title(`Рассылка #${b.id}`), pill({ running: "Идёт", done: "Завершена", stopped: "Остановлена" }[b.status], running ? "amber" : "green")),
+      bar([[b.total ? (b.sent + b.failed) / b.total : 1, "green"]]),
+      kv("✅ Доставлено", b.sent), kv("🚫 Не доставлено", b.failed), kv("👥 Получателей", b.total),
+      running ? btn("Остановить", "red", () => act("admin.broadcast_stop", {}, "Остановлена")) : null) : null,
+  ];
+}
+
+function referralAdmin() {
+  const s = S.admin.settings, on = s.ref_enabled === "1";
+  return [card(h("div", { class: "between" }, title("🎁 Реферальная программа"), pill(on ? "Включена" : "Выключена", on ? "green" : "red")),
+    muted("За каждого приглашённого друга курс реферера растёт на +0,10 к курсу на 5 дней. Максимум — 5 приглашённых одновременно (+0,50 к курсу). Правило фиксированное, не настраивается."),
+    muted("Когда выключена, раздел полностью скрыт у пользователей, новые приглашения не засчитываются. Статистика сохраняется."),
+    btn(on ? "Выключить" : "Включить", on ? "red" : "green", () => act("admin.settings", { values: { ref_enabled: !on } }, on ? "Выключена" : "Включена")))];
+}
+
+function emojiCard() {
+  const name = S.admin.settings.emoji_pack;
+  return card(title("✨ Премиум эмодзи в боте"),
+    name ? [kv("Набор", name), kv("Эмодзи в наборе", S.admin.emoji_count)] : muted("Сейчас используются обычные эмодзи."),
+    field("emoji_link", "Ссылка на набор эмодзи", { placeholder: "t.me/addemoji/название" }),
+    muted("Нужен Telegram Premium у владельца бота. Заменяются эмодзи, которые есть в наборе."),
+    btn("Применить набор", "primary", async () => {
+      if (!val("emoji_link").trim()) return toast("Вставьте ссылку на набор", true);
+      const data = await act("admin.emoji", { link: val("emoji_link") }, "Набор подключён");
+      if (data) { delete drafts.emoji_link; render(); }
+    }),
+    name ? btn("Вернуть обычные", "ghost", () => act("admin.emoji", { link: "" }, "Готово")) : null);
+}
+
+function daysText(n) {
+  if (n % 10 === 1 && n % 100 !== 11) return `${n} день`;
+  if ([2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)) return `${n} дня`;
+  return `${n} дней`;
+}
+const day = (ts) => new Date(ts * 1000).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
+const forget = (...keys) => { for (const k of keys) delete drafts[k]; signature = ""; };
+
+function subscriptionBlock() {
+  const sub = S.subscription;
+  if (!sub) return null;
+  const cur = S.settings.currency, queue = sub.queue;
+  return card(h("div", { class: "between" }, title("⭐ Подписка на курс"), sub.bonus ? pill(`+${fmt(sub.bonus)} ${cur}`, "green") : null),
+    queue.length ? h("div", { class: "result" }, h("b", {}, `Ваш курс повышен на ${fmt(sub.bonus)} ${cur}`),
+      queue.map((q) => muted(`+${fmt(q.bonus)} ${cur} до ${when(q.ends)}` + (q.starts > S.now ? ` (с ${when(q.starts)})` : ""))))
+      : muted("Повышает ваш курс на всё время действия. Оплата с баланса."),
+    sub.plans.map((p) => h("button", { class: "plan", type: "button", onclick: async () => {
+      if (p.price > S.user.balance) return toast("Недостаточно средств, пополните баланс чеком", true);
+      if (await ask(`${p.title}: +${fmt(p.bonus)} ${cur} к курсу на ${daysText(p.days)}.\nСписать ${fmt(p.price)} $ с баланса?`))
+        act("sub.buy", { id: p.id, expect: `${p.days}-${p.price}-${p.bonus}` }, "Подписка оформлена");
+    } }, h("span", {}, h("b", {}, p.title), muted((p.title === daysText(p.days) ? "" : daysText(p.days) + " · ") + `+${fmt(p.bonus)} ${cur} к курсу`)),
+      h("em", {}, fmt(p.price) + " $"))),
+    sub.selling && !sub.plans.length ? muted("Тарифы скоро появятся") : null);
+}
+
+function promoCard() {
+  return card(title("🎟 Промокод"), field("promo", "", { maxlength: 24, placeholder: "Введите промокод", "aria-label": "Промокод", autocapitalize: "characters" }),
+    btn("Активировать", "primary wide", async () => {
+      if (!val("promo").trim()) return toast("Введите промокод", true);
+      const data = await act("promo.redeem", { code: val("promo") });
+      if (data) { delete drafts.promo; toast("Промокод активирован: " + data.reward); render(); }
+    }));
+}
+
+function topCard() {
+  const previous = val("top_prev", false), top = previous ? S.top.previous : S.top.current;
+  const month = new Date((top.start + 86400) * 1000).toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
+  const row = (r) => h("div", { class: "rank" + (r.me ? " me" : "") }, h("b", {}, ["🥇", "🥈", "🥉"][r.place - 1] || String(r.place)),
+    h("span", {}, r.name + (r.me ? " (вы)" : ""), muted(`сделок: ${r.deals}`)), h("em", {}, fmt(r.turnover) + " $"));
+  const outside = top.me && top.me.place > top.rows.length;
+  return card(title("🏆 Топ по обороту"),
+    h("div", { class: "tabs" }, btn("Этот месяц", previous ? "" : "on", () => { drafts.top_prev = false; render(); }),
+      btn("Прошлый", previous ? "on" : "", () => { drafts.top_prev = true; render(); })),
+    muted(month),
+    top.rows.map(row),
+    outside ? muted("···") : null, outside ? row(top.me) : null,
+    top.rows.length ? null : empty("Пока нет завершённых обменов"));
+}
+
+function profileScreen() {
+  const p = S.profile, cur = S.settings.currency;
+  const stat = (value, label) => h("div", { class: "card center" }, h("div", { class: "mid" }, value), muted(label));
+  const paid = p.payouts.map((r) => `${fmt(r.amount)} ${r.currency}`).join(", ") || `0 ${cur}`;
+  return [
+    h("section", { class: "hero" }, h("div", { class: "muted" }, "👤 Ваш оборот за всё время"),
+      h("div", { class: "huge" }, fmt(p.turnover), h("small", {}, " $")),
+      h("div", { class: "between" }, h("span", { class: "rate" }, p.month_place ? `${p.month_place} место в этом месяце` : "Пока вне топа месяца"), muted("с " + day(p.since)))),
+    h("div", { class: "grid" }, stat(String(p.deals), "Сделок"), stat(fmt(p.average) + " $", "Средний обмен"),
+      stat(fmt(p.month_turnover) + " $", "Оборот за месяц"), stat(fmt(S.user.balance) + " $", "Баланс")),
+    card(title("📊 Статистика"), kv("Получено на карту", paid), kv("Пополнено чеками", fmt(p.deposited) + " $"),
+      kv("Выгода от повышенного курса", `${fmt(p.bonus_earned)} ${cur}`),
+      S.referral ? kv("Надбавка от рефералов сейчас", `+${fmt(S.referral.bonus)} ${cur}`) : null,
+      kv("Активировано промокодов", p.promos), kv("Ваш ID", S.user.id)),
+    S.referral ? null : promoCard(),
+    debtNotice(),
+    topCard(),
+    supportCard(),
+  ];
+}
+
+function promotionsScreen() {
+  const s = S.admin.settings, cur = s.currency, on = s.sub_enabled === "1", named = s.sub_names === "1";
+  const editor = (plan) => {
+    const id = plan ? plan.id : "new", k = (n) => `plan${id}_${n}`;
+    const base = plan ? { days: String(plan.days), price: String(plan.price / 100), bonus: String(plan.bonus / 100), name: plan.name } : { days: "", price: "", bonus: "", name: "" };
+    const data = () => ({ id: plan?.id, ...Object.fromEntries(Object.entries(base).map(([n, v]) => [n, val(k(n), v)])) });
+    const save = async () => {
+      if (await act("admin.plan_save", { plan: data() }, plan ? "Тариф сохранён" : "Тариф добавлен")) { forget(k("days"), k("price"), k("bonus"), k("name")); render(); }
+    };
+    return card(title(plan ? `Тариф: ${plan.title}` : "➕ Новый тариф"),
+      h("div", { class: "grid" }, field(k("days"), "Дней", { inputmode: "numeric" }, base.days), field(k("price"), "Цена, $", { inputmode: "decimal" }, base.price)),
+      field(k("bonus"), `Надбавка к курсу, ${cur}`, { inputmode: "decimal" }, base.bonus),
+      named ? field(k("name"), "Название (пусто — по сроку)", { maxlength: 30 }, base.name) : null,
+      btn(plan ? "Сохранить" : "Добавить", "primary wide", save),
+      plan ? btn("Удалить тариф", "ghost", async () => { if (await ask(`Удалить тариф «${plan.title}»? Купленные подписки продолжат действовать.`)) act("admin.plan_delete", { id: plan.id }, "Удалён"); }) : null);
+  };
+  return [
+    card(h("div", { class: "between" }, title("⭐ Подписка на курс"), pill(on ? "Продаётся" : "Выключена", on ? "green" : "red")),
+      muted("Блок покупки находится внизу главной страницы. Если выключить, купленное время у клиентов сохранится."),
+      btn(on ? "Выключить продажу" : "Включить продажу", on ? "red" : "green", () => act("admin.settings", { values: { sub_enabled: !on } }, "Сохранено"))),
+    card(title("🏷 Названия тарифов"), h("div", { class: "tabs" },
+      btn((named ? "" : "✓ ") + "Без названий", named ? "" : "on", () => act("admin.settings", { values: { sub_names: false } }, "Показываются сроки")),
+      btn((named ? "✓ " : "") + "Свои названия", named ? "on" : "", () => act("admin.settings", { values: { sub_names: true } }, "Впишите названия в тарифах"))),
+      muted(named ? "Название редактируется в каждом тарифе ниже." : "Клиенты видят срок: «1 день», «5 дней».")),
+    S.admin.plans.map(editor),
+    S.admin.plans.length < 8 ? editor(null) : null,
+  ];
+}
+
+function promoAdmin() {
+  const cur = S.admin.settings.currency, kind = val("pr_kind", "money");
+  const keys = ["pr_code", "pr_value", "pr_uses", "pr_valid"];
+  const pick = (k, name) => btn(name, kind === k ? "on" : "", () => { drafts.pr_kind = k; delete drafts.pr_value; render(); });
+  const reward = (p) => (p.kind === "money" ? `+${fmt(p.value)} $ на баланс` : `+${fmt(p.value)} ${cur} к курсу на следующий обмен`);
+  return [
+    card(title("➕ Новый промокод"), h("div", { class: "tabs" }, pick("money", "$ на баланс"), pick("rate", "Надбавка к курсу")),
+      field("pr_code", "Код (пусто — придумать случайный)", { maxlength: 24, placeholder: "WINTER" }),
+      field("pr_value", kind === "money" ? "Сумма, $" : `Надбавка, ${cur}`, { inputmode: "decimal" }),
+      kind === "rate" ? muted("Действует одноразово: на один ближайший обмен покупателя.") : null,
+      h("div", { class: "grid" }, field("pr_uses", "Активаций всего", { inputmode: "numeric" }, "1"), field("pr_valid", "Код живёт дней (0 — всегда)", { inputmode: "numeric" }, "0")),
+      btn("Создать", "primary wide", async () => {
+        const promo = { kind, code: val("pr_code"), value: val("pr_value"), max_uses: val("pr_uses", "1"), valid_days: val("pr_valid", "0") };
+        if (!await ask(`Создать промокод: ${kind === "money" ? promo.value + " $" : "+" + promo.value + " " + cur + " на следующий обмен"}, активаций: ${promo.max_uses}?`)) return;
+        const data = await act("admin.promo_create", { promo });
+        if (data) { forget(...keys); toast("Создан промокод " + data.code); render(); }
+      })),
+    S.admin.promos.length ? S.admin.promos.map((p) => {
+      const dead = p.uses >= p.max_uses ? "Израсходован" : p.expires && p.expires <= S.now ? "Истёк" : "";
+      return card(copyRow("Промокод", p.code),
+        h("div", { class: "between" }, h("b", {}, reward(p)), pill(dead || (p.active ? "Активен" : "Отключён"), !dead && p.active ? "green" : "red")),
+        muted(`Активаций: ${p.uses} из ${p.max_uses}` + (p.expires ? ` · до ${when(p.expires)}` : "")),
+        h("div", { class: "row" }, btn(p.active ? "Отключить" : "Включить", "ghost", () => act("admin.promo_toggle", { id: p.id, enabled: !p.active }, "Сохранено")),
+          btn("Удалить", "red", async () => { if (await ask(`Удалить промокод ${p.code}?`)) act("admin.promo_delete", { id: p.id }, "Удалён"); })));
+    }) : card(empty("Промокодов пока нет")),
+  ];
+}
+
+function packsCard() {
+  const d = S.developer, ready = d.emoji_link && d.sticker_link;
+  const open = (link) => { if (tg?.initData && tg.openTelegramLink) tg.openTelegramLink(link); else window.open(link, "_blank", "noopener"); };
+  const make = async (fresh) => {
+    if (!await ask(fresh ? "Создать новые наборы из картинок? Старые останутся в Telegram." : "Создать эмодзи-пак и стикерпак от имени бота? Это займёт около минуты.")) return;
+    toast("Создаю наборы, подождите…");
+    await act("dev.packs", { fresh }, "Наборы готовы");
+  };
+  return card(title("🎨 Эмодзи и стикеры"), muted("Бот сам создаст наборы с творожком и подключит эмодзи к сообщениям. Владельцем будете вы."),
+    d.emoji_link ? [copyRow("Эмодзи-пак", d.emoji_link), btn("Открыть эмодзи", "ghost", () => open(d.emoji_link))] : null,
+    d.sticker_link ? [copyRow("Стикерпак", d.sticker_link), btn("Открыть стикеры", "ghost", () => open(d.sticker_link))] : null,
+    btn(ready ? "Создать заново" : "Создать эмодзи-пак и стикерпак", ready ? "ghost" : "primary wide", () => make(Boolean(ready))),
+    muted("Чтобы эмодзи отображались в сообщениях бота, владельцу бота может требоваться Telegram Premium."));
+}
+
+function orderBar(o) {
+  const disputed = o.payments.filter((p) => p.status === "disputed").reduce((sum, p) => sum + p.amount, 0);
+  return bar([
+    [o.received / o.total, "green"],
+    [disputed / o.total, "soft-red"],
+    [Math.max(0, o.given - o.received - disputed) / o.total, "amber"]
+  ]);
+}
+
+function orderList(orders, mode) {
+  if (!orders.length) return [card(empty("Заявок пока нет"))];
+  
+  return orders.map((o) => {
+    const isDisputed = o.payments.some((p) => p.status === "disputed") && o.status === "active";
+    const cardClass = `card item ${o.status}${isDisputed ? ' disputed' : ''}`;
+
+    return h("div", { class: cardClass, onclick: () => { openOrder = { id: o.id, mode }; render(); scrollTo(0, 0); } },
+      h("div", { class: "between" }, h("b", {}, `#${o.id}` + (mode === "staff" ? " · " + who(o.client) : "")), pill(...ORDER_STATUS[o.status])),
+      h("div", { class: "between" }, h("div", { class: "mid" }, `${fmt(o.total)} ${o.currency}`), muted(`${fmt(o.usd)} $ · ${when(o.created)}`)),
+      o.status === "active" ? [orderBar(o), h("div", { class: "left-line" }, `🧮 Остаток: ${fmt(o.left)} ${o.currency}`)] : null,
+      o.refunded ? muted(`↩ Возвращено на баланс ${fmt(o.refunded)} $`) : null,
+      isDisputed ? pill("Спор: не пришло", "soft-red") : null
+    );
+  });
+}
+
+function steps(o) {
+  const at = { new: 0, active: o.given ? 2 : 1, done: 3 }[o.status];
+  if (at === undefined) return null;
+  return h("div", { class: "track" }, ["Создана", "Принята", "Выплата", "Готово"].map((name, i) =>
+    h("div", { class: i <= at && (i !== 2 || o.given) ? "on" : "" }, h("i", {}), h("span", {}, name))));
+}
+
+function orderScreen(o, mode) {
+  const staff = mode === "staff" && o.manages;
+  const active = o.status === "active";
+  const left = o.left;
+  const out = [
+    btn("‹ Назад", "back", () => { openOrder = null; render(); }),
+    h("section", { class: "hero " + o.status }, h("div", { class: "between" }, h("b", {}, `Заявка #${o.id}`), pill(...ORDER_STATUS[o.status])),
+      h("div", { class: "huge" }, fmt(o.total), h("small", {}, " " + o.currency)),
+      muted(`${fmt(o.usd)} $ по курсу ${fmt(o.rate)}` + (o.bonus ? ` (с надбавкой +${fmt(o.bonus)})` : "")),
+      orderBar(o),
+      h("div", { class: "between" }, muted(`Подтверждено ${fmt(o.received)}`), muted(`Выдано ${fmt(o.given)}`)),
+      h("div", { class: "refund between" }, h("span", {}, o.status === "done" || o.status === "cancelled" ? "🧮 Не выдано" : "🧮 Остаток по заявке"), h("span", {}, `${fmt(left)} ${o.currency}`)),
+      o.refunded ? h("div", { class: "refund" }, `↩ Возвращено на баланс: ${fmt(o.refunded)} $`) : null,
+      steps(o)),
+  ];
+  for (const p of o.payments) {
+    const open = active && (p.status === "sent" || p.status === "disputed");
+    const timeBar = h("div", { class: "bar thin", "data-bar": p.deadline, "data-span": p.deadline - p.created }, h("i", { class: "amber" }));
+    const status = p.status === "sent" && o.status === "done" ? ["Засчитана без ответа", "blue"] : PAY_STATUS[p.status];
+    out.push(h("div", { class: "card pay " + p.status },
+      h("div", { class: "between" }, h("div", { class: "mid" }, `${fmt(p.amount)} ${o.currency}`), pill(...status)),
+      muted(when(p.created)),
+      open && p.status === "sent" ? [h("div", { class: "between" }, muted("Время на перевод"), h("span", { class: "timer", "data-deadline": p.deadline })), timeBar] : null,
+      p.status === "disputed" && open && !staff ? [
+        muted("Ваш код проверки"), h("div", { class: "code" }, [...p.video_code].map((d) => h("b", {}, d))),
+        muted("Запишите видео экрана одним дублем и отправьте его в чат с ботом:"),
+        h("ol", { class: "steps" }, ...["Покажите этот код.", "Откройте многозадачность и из неё перейдите в банк.",
+          "Покажите номер телефона и ФИО в профиле.", "Откройте платежи и историю операций.", "Несколько раз обновите историю."].map((t) => h("li", {}, t))),
+        muted("⚠️ Не показывайте пароли, коды из СМС, полный номер карты и CVV."),
+        p.video_received ? pill("Видео получено", "green") : btn("Перейти в чат с ботом", "blue", () => tg?.close()),
+      ] : null,
+      p.status === "disputed" && staff ? [kv("Код на видео", p.video_code), kv("Видео", p.video_received ? "получено, смотрите в чате бота" : "ещё не прислано")] : null,
+      open && o.mine && !staff ? h("div", { class: "row" },
+        btn("✓ Пришло", "green", async () => { if (await ask(`Деньги ${fmt(p.amount)} ${o.currency} точно на счёте? Отменить ответ нельзя.`)) act("payment.received", { id: p.id }, "Подтверждено"); }),
+        p.status === "sent" ? btn("✕ Не пришло", "red", () => act("payment.not_received", { id: p.id }), { "data-unlock": p.deadline }) : null) : null,
+      open && staff && p.status === "disputed" ? [
+        btn("✕ Деньги не пришли", "red wide", async () => { if (await ask(`Подтвердить: ${fmt(p.amount)} ${o.currency} НЕ пришли? Сумма вернётся в остаток заявки.`)) act("payment.lost", { id: p.id }, "Спор решён"); }),
+        btn("✓ Деньги пришли", "green wide", async () => { if (await ask(`Подтвердить: ${fmt(p.amount)} ${o.currency} пришли? Выплата будет засчитана.`)) act("payment.came", { id: p.id }, "Спор решён"); })] : null,
+      open && staff && p.status === "sent" ? btn("Отменить эту выплату", "ghost", async () => {
+        if (await ask("Отменять выплату можно, только если деньги НЕ отправлялись. Отменить?")) act("payment.void", { id: p.id }, "Выплата отменена");
+      }) : null));
+  }
+  out.push(card(title("📱 Реквизиты"),
+    staff ? [copyRow("Телефон", o.phone), copyRow("Банк", o.bank), copyRow("ФИО", o.fio)] : [kv("Телефон", o.phone), kv("Банк", o.bank), kv("ФИО", o.fio)
