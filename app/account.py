@@ -94,7 +94,9 @@ class Account:
 
     # ---------- слушатель новых сообщений ----------
     def _register_watcher(self, client):
-        """Слушает все чаты аккаунта (входящие + редактирование) и ищет чеки."""
+        """Слушает личные чаты аккаунта (входящие + редактирование) и ищет чеки.
+        Группы и каналы не трогаем — чеки ждём только там, где с аккаунтом говорят один на один
+        (человек или бот)."""
         try:
             from telethon import events
         except ImportError:
@@ -107,10 +109,14 @@ class Account:
             except Exception:
                 log.exception("Watcher: ошибка обработки сообщения")
 
-        client.add_event_handler(_watch, events.NewMessage(incoming=True))
-        client.add_event_handler(_watch, events.MessageEdited(incoming=True))
+        client.add_event_handler(_watch, events.NewMessage(incoming=True, func=lambda e: e.is_private))
+        client.add_event_handler(_watch, events.MessageEdited(incoming=True, func=lambda e: e.is_private))
 
     async def _handle_new_message(self, event):
+        # На всякий случай дублируем проверку здесь: event.is_private верно для личных чатов
+        # с людьми и с ботами, но не для групп и каналов.
+        if not event.is_private:
+            return
         msg = event.message
         text = (msg.raw_text or "").strip()
 
@@ -146,7 +152,7 @@ class Account:
                         log.exception("on_large_cheque")
                 return
 
-        # 3. Ссылка на чек в inline-кнопках
+        # 3. Ссылка на чек в любой инлайн-кнопке сообщения (перебираем все ряды и все кнопки)
         if msg.buttons:
             for row in msg.buttons:
                 for button in row:
