@@ -12,9 +12,19 @@ BOT_NAME = {"cryptobot": "send", "xrocket": "xrocket"}
 WAIT = 15
 ASSET = "USDT"
 
+# У CryptoBot и xRocket разные команды для старта создания чека:
+# CryptoBot понимает /checks (полностью рабочий сценарий, не трогаем).
+# xRocket на /checks открывает только список личных чеков без сразу нужной кнопки,
+# а на /cheque уходит прямо в создание чека.
+START_CMD = {"cryptobot": "/checks", "xrocket": "/cheque"}
+
 # Обновили регулярки: добавили "сколько", "create check" и т.д.
 AMOUNT_ASK = re.compile(r"сумм|amount|введите|enter|сколько", re.I)
-CHEQUE_BTN = re.compile(r"создать чек|чек|cheque|create check|check", re.I)
+# У xRocket после команды может быть отдельный шаг выбора типа чека
+# (Персональный / Мульти-чек / Rocket-чек / Доска чеков) — нам нужен именно персональный,
+# на одного получателя, как в CryptoBot.
+PERSONAL_BTN = re.compile(r"персональн|personal", re.I)
+CHEQUE_BTN = re.compile(r"создать чек|cheque|create check|check", re.I)
 CONFIRM_BTN = re.compile(r"создать|create|подтверд|confirm|далее|next|continue|выпустить", re.I)
 ASSET_BTN = re.compile(rf"\b{ASSET}\b", re.I)
 
@@ -115,41 +125,43 @@ class Wallet:
         client = self.account.client
 
         async def work(entity, ids):
-            # ВАЖНО: для чеков CryptoBot используется команда /checks
-            message = await self._act(entity, ids, lambda: client.send_message(entity, "/checks"))
+            message = await self._act(entity, ids, lambda: client.send_message(entity, START_CMD[provider]))
             done = set()
             for _ in range(10):
                 url = _link_url(message)
                 if url:
                     return url
-                
+
                 text = message.raw_text or ""
                 buttons = _buttons(message)
-                
+
                 # 1. Бот спрашивает сумму (если в тексте есть "введите сумму" и нет кнопки USDT)
                 if "amount" not in done and AMOUNT_ASK.search(text) and not buttons_like(buttons, ASSET_BTN, done):
                     done.add("amount")
                     message = await self._act(entity, ids, lambda: client.send_message(entity, amount))
                     continue
 
-                # 2. Ищем кнопки: сначала "Создать чек", потом "USDT", потом "Подтвердить"
+                # 2. Ищем кнопки по порядку: сначала "Персональный" (если есть выбор типа чека,
+                # как у xRocket), потом "Создать чек", потом "USDT", потом "Подтвердить"
                 pick = None
-                for key, pattern in (("cheque", CHEQUE_BTN), ("asset", ASSET_BTN), ("confirm", CONFIRM_BTN)):
+                for key, pattern in (
+                        ("personal", PERSONAL_BTN), ("cheque", CHEQUE_BTN),
+                        ("asset", ASSET_BTN), ("confirm", CONFIRM_BTN)):
                     pick = buttons_like(buttons, pattern, done, key)
                     if pick:
                         done.add(key)
                         break
-                
+
                 if not pick:
                     break
-                
-                # 3. Жмём кнопку: если это Inline-кнопка (.data), делаем click(), 
+
+                # 3. Жмём кнопку: если это Inline-кнопка (.data), делаем click(),
                 # если Reply-кнопка (просто текст) — отправляем её текст сообщением.
                 if hasattr(pick, "data") and pick.data:
                     message = await self._act(entity, ids, pick.click)
                 else:
                     message = await self._act(entity, ids, lambda: client.send_message(entity, pick.text))
-            
+
             raise Err(f"{TITLES[provider]}: не дошли до ссылки на чек. Последний ответ бота: "
                       + (message.raw_text or "—")[:200])
 
