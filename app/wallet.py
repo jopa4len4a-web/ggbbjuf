@@ -134,8 +134,11 @@ class Wallet:
                 text = message.raw_text or ""
                 buttons = _buttons(message)
 
-                # 1. Бот спрашивает сумму (если в тексте есть "введите сумму" и нет кнопки USDT)
-                if "amount" not in done and AMOUNT_ASK.search(text) and not buttons_like(buttons, ASSET_BTN, done):
+                # 1. Бот спрашивает сумму (если в тексте есть "введите сумму" и нет ещё не нажатой
+                # кнопки USDT; "asset" передаём как ключ, чтобы уже нажатая или оставшаяся на
+                # экране кнопка не блокировала этот шаг повторно — иначе цикл зависает здесь же)
+                if "amount" not in done and AMOUNT_ASK.search(text) \
+                        and not buttons_like(buttons, ASSET_BTN, done, "asset"):
                     done.add("amount")
                     message = await self._act(entity, ids, lambda: client.send_message(entity, amount))
                     continue
