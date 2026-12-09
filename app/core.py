@@ -31,6 +31,8 @@ DEFAULTS = {
 MAX_OPEN_ORDERS = 3
 PENDING = ("sent", "disputed")
 USERNAME_RE = re.compile(r"^[a-z][a-z0-9_]{3,31}$")
+GIVEAWAY_KINDS = ("classic", "elimination")
+MAX_GIVEAWAY_STAGES = 12
 
 
 class Silent:
@@ -769,54 +771,87 @@ class Core(Perks):
             r["prizes_list"] = json.loads(r["prizes"])
         return rows
 
+    def giveaway_qualifiers(self, gid):
+        """Кто уже занял место на отборочных этапах «на выбывание» — те, кто проходит в гранд-финал."""
+        return [r["user_id"] for r in self.db.all(
+            "SELECT DISTINCT user_id FROM giveaway_winners w JOIN giveaway_stages s "
+            "ON s.giveaway_id=w.giveaway_id AND s.stage_num=w.stage "
+            "WHERE w.giveaway_id=? AND s.is_final=0", gid)]
+
     def save_giveaway(self, actor, data: dict):
         self.require_owner(actor)
         now = self.now()
         title = str(data.get("title") or "Марафон").strip()[:100]
         rules = str(data.get("rules_text") or "").strip()[:4000]
         stages = data.get("stages") or []
-        
+        kind = data.get("kind") if data.get("kind") in GIVEAWAY_KINDS else "classic"
+        has_final = kind == "elimination" and bool(data.get("has_final"))
+
         if not title or not rules or not stages:
             raise Err("Заполните все поля и добавьте хотя бы один этап")
-            
+        if len(stages) > MAX_GIVEAWAY_STAGES:
+            raise Err(f"Не больше {MAX_GIVEAWAY_STAGES} этапов")
+        if has_final and len(stages) < 2:
+            raise Err("Для формата «с гранд-финалом» нужно минимум 2 этапа: хотя бы один отборочный и финал")
+
         with self.db.tx():
             self.db.run("UPDATE giveaways SET is_active=0 WHERE is_active=1")
             cur = self.db.run(
-                "INSERT INTO giveaways(title, rules_text, start_date, end_date, is_active, created) "
-                "VALUES(?,?,?,?,1,?)", title, rules, now, now + 30*86400, now)
+                "INSERT INTO giveaways(title, rules_text, start_date, end_date, is_active, kind, has_final, created) "
+                "VALUES(?,?,?,?,1,?,?,?)", title, rules, now, now + 30*86400, kind, int(has_final), now)
             gid = cur.lastrowid
-            
+
             for i, stage in enumerate(stages, 1):
                 places = int(stage.get("places_count") or 3)
                 prizes = stage.get("prizes") or ["Приз"] * places
                 while len(prizes) < places:
                     prizes.append(prizes[-1])
                 prizes = prizes[:places]
-                
+                is_final = int(has_final and i == len(stages))
+
                 self.db.run(
-                    "INSERT INTO giveaway_stages(giveaway_id, stage_num, places_count, prizes) "
-                    "VALUES(?,?,?,?)", gid, i, places, json.dumps(prizes, ensure_ascii=False)
+                    "INSERT INTO giveaway_stages(giveaway_id, stage_num, places_count, prizes, is_final) "
+                    "VALUES(?,?,?,?,?)", gid, i, places, json.dumps(prizes, ensure_ascii=False), is_final
                 )
+
+    def _stage_window(self, g, stage):
+        prev = self.db.one("SELECT finished_at FROM giveaway_stages WHERE giveaway_id=? AND stage_num<? "
+                           "ORDER BY stage_num DESC LIMIT 1", g["id"], stage["stage_num"])
+        start_ts = prev["finished_at"] if prev else g["start_date"]
+        return start_ts, self.now()
+
+    def _stage_top(self, g, stage, start_ts, end_ts, limit):
+        """Топ для конкретного этапа с учётом формата розыгрыша:
+        classic — считаем всех как обычно;
+        elimination, обычный этап — убираем тех, кто уже выбыл (занял место) на прошлых этапах;
+        elimination, гранд-финал (is_final=1) — считаем только среди тех, кто прошёл отборочные этапы."""
+        if g["kind"] != "elimination":
+            return self.giveaway_top(start_ts, end_ts, limit=limit)
+        if stage["is_final"]:
+            qualifiers = self.giveaway_qualifiers(g["id"])
+            if not qualifiers:
+                raise Err("В гранд-финал пока никто не прошёл отборочные этапы")
+            return self.giveaway_top(start_ts, end_ts, limit=limit, only_ids=qualifiers)
+        already = self.giveaway_qualifiers(g["id"])
+        return self.giveaway_top(start_ts, end_ts, limit=limit, exclude_ids=already)
 
     def finish_stage(self, actor):
         self.require_owner(actor)
         g = self.giveaway_info()
         if not g: raise Err("Нет активного розыгрыша")
-        
-        stage = self.db.one("SELECT * FROM giveaway_stages WHERE giveaway_id=? AND status='pending' ORDER BY stage_num LIMIT 1", g["id"])
+
+        stage = self.db.one("SELECT * FROM giveaway_stages WHERE giveaway_id=? AND status='pending' "
+                            "ORDER BY stage_num LIMIT 1", g["id"])
         if not stage:
             raise Err("Все этапы уже завершены или их нет")
-            
-        prev = self.db.one("SELECT finished_at FROM giveaway_stages WHERE giveaway_id=? AND stage_num<? ORDER BY stage_num DESC LIMIT 1", g["id"], stage["stage_num"])
-        start_ts = prev["finished_at"] if prev else g["start_date"]
-        end_ts = self.now()
-        
-        top = self.giveaway_top(start_ts, end_ts, limit=stage["places_count"])
+
+        start_ts, end_ts = self._stage_window(g, stage)
+        top = self._stage_top(g, stage, start_ts, end_ts, limit=stage["places_count"])
         if not top:
             raise Err("За этот период никто не сделал оборот")
-            
+
         prizes = json.loads(stage["prizes"])
-        
+
         with self.db.tx():
             for place, r in enumerate(top, 1):
                 prize = prizes[place - 1] if place <= len(prizes) else prizes[-1]
@@ -839,15 +874,17 @@ class Core(Perks):
         """, g["id"])
 
     def current_giveaway_leaderboard(self):
-        """Топ по обороту за текущий (незавершенный) этап розыгрыша."""
+        """Топ по обороту за текущий (незавершённый) этап розыгрыша, с учётом формата."""
         g = self.giveaway_info()
         if not g: return []
-        stage = self.db.one("SELECT * FROM giveaway_stages WHERE giveaway_id=? AND status='pending' ORDER BY stage_num LIMIT 1", g["id"])
+        stage = self.db.one("SELECT * FROM giveaway_stages WHERE giveaway_id=? AND status='pending' "
+                            "ORDER BY stage_num LIMIT 1", g["id"])
         if not stage: return []
-        prev = self.db.one("SELECT finished_at FROM giveaway_stages WHERE giveaway_id=? AND stage_num<? ORDER BY stage_num DESC LIMIT 1", g["id"], stage["stage_num"])
-        start_ts = prev["finished_at"] if prev else g["start_date"]
-        
-        return self.giveaway_top(start_ts, self.now(), limit=10)
+        start_ts, end_ts = self._stage_window(g, stage)
+        try:
+            return self._stage_top(g, stage, start_ts, end_ts, limit=10)
+        except Err:
+            return []  # гранд-финал без прошедших отбор — пустой лидерборд, а не ошибка на весь экран
 
     def pay_giveaway_winner(self, actor, winner_id):
         self.require_owner(actor)
