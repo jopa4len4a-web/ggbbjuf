@@ -76,6 +76,8 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
         # Публичная информация о розыгрыше (для всех пользователей, если активен)
         giveaway = core.giveaway_info()
         if giveaway:
+            stages_all = core.giveaway_stages(giveaway["id"])
+            pending_stage = next((st for st in stages_all if st["status"] == "pending"), None)
             data["giveaway"] = {
                 "title": giveaway["title"],
                 "rules": giveaway["rules_text"],
@@ -84,7 +86,10 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
                 "kind": giveaway["kind"],
                 "has_final": bool(giveaway["has_final"]),
                 "winners": core.giveaway_winners(),
-                "current_top": core.current_giveaway_leaderboard()
+                "current_top": core.current_giveaway_leaderboard(),
+                "stage_now": pending_stage["stage_num"] if pending_stage else None,
+                "stages_total": len(stages_all),
+                "current_stage_final": bool(pending_stage and pending_stage["is_final"]),
             }
 
         referral = core.referral_info(uid)
