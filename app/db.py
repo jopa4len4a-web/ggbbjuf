@@ -85,6 +85,8 @@ CREATE TABLE IF NOT EXISTS giveaways(
   start_date INTEGER NOT NULL,
   end_date INTEGER NOT NULL,
   is_active INTEGER NOT NULL DEFAULT 1,
+  kind TEXT NOT NULL DEFAULT 'classic',     -- classic | elimination (на выбывание)
+  has_final INTEGER NOT NULL DEFAULT 0,     -- для elimination: есть ли отдельный гранд-финал
   created INTEGER NOT NULL);
 
 CREATE TABLE IF NOT EXISTS giveaway_stages(
@@ -94,7 +96,8 @@ CREATE TABLE IF NOT EXISTS giveaway_stages(
   places_count INTEGER NOT NULL,
   prizes TEXT NOT NULL, -- JSON массив: ["NFT", "100$", "Курс"]
   status TEXT NOT NULL DEFAULT 'pending',
-  finished_at INTEGER DEFAULT 0
+  finished_at INTEGER DEFAULT 0,
+  is_final INTEGER NOT NULL DEFAULT 0  -- гранд-финал: считается только среди уже прошедших этапы
 );
 
 CREATE TABLE IF NOT EXISTS giveaway_winners(
@@ -127,6 +130,12 @@ class DB:
             self.conn.execute("ALTER TABLE users ADD COLUMN promo_bonus INTEGER NOT NULL DEFAULT 0")
         if "bonus" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(orders)")]:
             self.conn.execute("ALTER TABLE orders ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0")
+        if "kind" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(giveaways)")]:
+            self.conn.execute("ALTER TABLE giveaways ADD COLUMN kind TEXT NOT NULL DEFAULT 'classic'")
+        if "has_final" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(giveaways)")]:
+            self.conn.execute("ALTER TABLE giveaways ADD COLUMN has_final INTEGER NOT NULL DEFAULT 0")
+        if "is_final" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(giveaway_stages)")]:
+            self.conn.execute("ALTER TABLE giveaway_stages ADD COLUMN is_final INTEGER NOT NULL DEFAULT 0")
 
     @contextmanager
     def tx(self):
