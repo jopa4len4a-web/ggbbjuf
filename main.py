@@ -6,6 +6,7 @@ import sys
 
 import uvicorn
 
+from app import cards as _cards  # noqa: F401  (номер карты в реквизитах: патч применяется при импорте)
 from app import config as config_module
 from app import core as core_module
 from app.account import Account

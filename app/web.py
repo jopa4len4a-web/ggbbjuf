@@ -136,7 +136,7 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
         elif name == "order.create":
             return {"order_id": await core.create_order(
                 uid, body.get("usd"), body.get("phone"), body.get("bank"), body.get("fio"),
-                body.get("rate"), body.get("key"))}
+                body.get("rate"), body.get("key"), card=body.get("card"))}
         elif name == "order.cancel_own":
             await core.cancel_by_user(uid, num())
         elif name == "order.accept":
@@ -188,7 +188,7 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
                 raise Err("Бот не запущен")
             return await bot.create_packs(uid, body.get("fresh") is True)
         elif name == "req.save":
-            core.save_requisite(uid, body.get("phone"), body.get("bank"), body.get("fio"))
+            core.save_requisite(uid, body.get("phone"), body.get("bank"), body.get("fio"), card=body.get("card"))
         elif name == "req.delete":
             core.delete_requisite(uid, num())
         elif name == "admin.balance_find":

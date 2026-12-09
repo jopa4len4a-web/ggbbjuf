@@ -136,6 +136,10 @@ class DB:
             self.conn.execute("ALTER TABLE giveaways ADD COLUMN has_final INTEGER NOT NULL DEFAULT 0")
         if "is_final" not in [r["name"] for r in self.conn.execute("PRAGMA table_info(giveaway_stages)")]:
             self.conn.execute("ALTER TABLE giveaway_stages ADD COLUMN is_final INTEGER NOT NULL DEFAULT 0")
+        # Номер карты в заявках и сохранённых реквизитах (необязательное поле).
+        for table in ("orders", "saved_reqs"):
+            if "card" not in [r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")]:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN card TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def tx(self):

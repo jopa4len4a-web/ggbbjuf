@@ -1,0 +1,24 @@
+/* ===== Оформление: иконки вместо эмодзи и запрет выделения текста ===== */
+
+/* Выделять и копировать можно только в полях ввода и в чате аккаунта; кнопки «копировать» работают как раньше. */
+html, body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+input, textarea, [contenteditable="true"], .selectable, .dv-chat, .dv-chat * {
+  -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
+}
+img, svg { -webkit-user-drag: none; user-drag: none; }
+
+/* Иконка на месте эмодзи: размер и цвет берутся от окружающего текста */
+.em {
+  display: inline-block; width: 1.15em; height: 1.15em; vertical-align: -.22em; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; overflow: visible;
+}
+h2 .em, .hero .muted .em, .gv-stage-title .em, .gv-hero-emoji .em, .gv-banner .em { color: #d4af37; }
+.gv-banner .em { color: #f3cf74; }
+button .em, .primary .em, .gv-cta .em { color: inherit; }
+.em.t-gold { color: #e6c04f !important; }
+.em.t-silver { color: #c4c9d2 !important; }
+.em.t-bronze { color: #cd7f32 !important; }
+.em.t-flame { color: #ff8a3d !important; }
+.em.t-warn { color: #ffb020 !important; }
+.em.t-ok { color: #2bd47d !important; }
+.em.t-bad { color: #ff5c6c !important; }
