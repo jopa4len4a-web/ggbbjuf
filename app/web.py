@@ -81,6 +81,8 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
                 "rules": giveaway["rules_text"],
                 "start_date": giveaway["start_date"],
                 "end_date": giveaway["end_date"],
+                "kind": giveaway["kind"],
+                "has_final": bool(giveaway["has_final"]),
                 "winners": core.giveaway_winners(),
                 "current_top": core.current_giveaway_leaderboard()
             }
@@ -106,7 +108,9 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
                     totals=db.one("SELECT COUNT(*) users, COALESCE(SUM(balance),0) balance FROM users"),
                     giveaway=giveaway,
                     giveaway_stages=core.giveaway_stages(giveaway["id"]) if giveaway else [],
-                    giveaway_winners=core.giveaway_winners()
+                    giveaway_winners=core.giveaway_winners(),
+                    giveaway_qualifiers=(core.giveaway_qualifiers(giveaway["id"])
+                                        if giveaway and giveaway["kind"] == "elimination" else [])
                 )
             data["admin"] = admin
         if core.is_developer(uid):
