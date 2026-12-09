@@ -276,14 +276,26 @@ class Perks:
         return result
 
     # ---------- розыгрыши ----------
-    def giveaway_top(self, start_ts, end_ts, limit=10):
-        """Топ по обороту за конкретный период (для розыгрыша)."""
+    def giveaway_top(self, start_ts, end_ts, limit=10, exclude_ids=None, only_ids=None):
+        """Топ по обороту за период. exclude_ids — убрать этих людей из конкурса (уже выбыли с призом
+        в прошлом этапе «на выбывание»); only_ids — считать только среди этих людей (гранд-финал:
+        туда допущены исключительно те, кто уже прошёл отборочные этапы)."""
+        where, args = ["o.status IN ('done','cancelled')", "o.usd>o.refunded",
+                       "o.updated>=?", "o.updated<?"], [start_ts, end_ts]
+        if only_ids is not None:
+            ids = list(only_ids) or [-1]
+            where.append(f"o.user_id IN ({','.join('?' * len(ids))})")
+            args += ids
+        elif exclude_ids:
+            ids = list(exclude_ids)
+            where.append(f"o.user_id NOT IN ({','.join('?' * len(ids))})")
+            args += ids
+        args.append(limit)
         return self.db.all(
             "SELECT o.user_id, u.username, u.name, SUM(o.usd-o.refunded) turnover, COUNT(*) deals "
-            "FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('done','cancelled') "
-            "AND o.usd>o.refunded AND o.updated>=? AND o.updated<? "
-            "GROUP BY o.user_id ORDER BY turnover DESC, MAX(o.updated), o.user_id LIMIT ?",
-            start_ts, end_ts, limit)
+            "FROM orders o JOIN users u ON u.id=o.user_id WHERE " + " AND ".join(where) +
+            " GROUP BY o.user_id ORDER BY turnover DESC, MAX(o.updated), o.user_id LIMIT ?",
+            *args)
 
     # ---------- сохранённые реквизиты ----------
     @staticmethod
