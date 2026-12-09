@@ -90,6 +90,8 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
                 "stage_now": pending_stage["stage_num"] if pending_stage else None,
                 "stages_total": len(stages_all),
                 "current_stage_final": bool(pending_stage and pending_stage["is_final"]),
+                "stages": [{"num": st["stage_num"], "places": st["places_count"], "prizes": st["prizes_list"],
+                            "status": st["status"], "is_final": bool(st["is_final"])} for st in stages_all],
             }
 
         referral = core.referral_info(uid)

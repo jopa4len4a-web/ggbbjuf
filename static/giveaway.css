@@ -1,0 +1,100 @@
+/* ===== Розыгрыши (клиент и админка) ===== */
+.pill.gold{background:#3b2c12;color:#ffd98a;border:1px solid #d4af3755}
+
+/* баннер на главной */
+.gv-banner{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-radius:22px;cursor:pointer;color:#fff;background:linear-gradient(135deg,#2b1d12 0%,#4d3216 55%,#6b4a1a 100%);border:1px solid #d4af37aa;box-shadow:0 10px 28px #d4af3722,inset 0 1px 0 #ffffff14;transition:transform .12s}
+.gv-banner:active{transform:scale(.98)}
+.gv-banner:before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 30%,#ffffff1f 48%,transparent 66%);transform:translateX(-120%);animation:gv-shine 4.5s ease-in-out infinite}
+@keyframes gv-shine{0%,55%{transform:translateX(-120%)}100%{transform:translateX(120%)}}
+.gv-banner-main{min-width:0}
+.gv-banner-title{font-weight:850;font-size:16px;overflow-wrap:anywhere}
+.gv-banner-sub{font-size:12px;color:#f3cf74;margin-top:4px}
+.gv-banner-arrow{flex:0 0 auto;font-size:26px;line-height:1;color:#d4af37;font-weight:700}
+
+/* шапка экрана */
+.gv-hero{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;padding:26px 16px 18px;border-radius:28px;border:1px solid #d4af3766;background:radial-gradient(circle at 50% 0%,#4d3a1a 0%,#1f1710 48%,#0b0a09 100%);box-shadow:0 16px 44px #000a,inset 0 0 0 1px #ffffff08}
+.gv-hero-emoji{font-size:54px;line-height:1;filter:drop-shadow(0 6px 14px #d4af3744)}
+.gv-hero-title{font-size:26px;font-weight:850;letter-spacing:-.6px;line-height:1.15;overflow-wrap:anywhere;background:linear-gradient(180deg,#fff2c9,#d4af37);-webkit-background-clip:text;background-clip:text;color:transparent}
+.gv-chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+
+/* дорожка этапов */
+.gv-track{display:flex;width:100%;overflow-x:auto;padding:8px 2px 2px;scrollbar-width:none}
+.gv-track::-webkit-scrollbar{display:none}
+.gv-step{flex:1 0 56px;position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11px;color:#a89f8d}
+.gv-step i{position:relative;z-index:1;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;font-style:normal;font-weight:800;font-size:12px;background:#2a241a;border:1px solid #4a3f2a;color:#cfc4ac}
+.gv-step+.gv-step:before{content:"";position:absolute;top:13px;right:50%;width:100%;height:2px;background:#3a3122}
+.gv-step.done i{background:#d4af37;border-color:#d4af37;color:#1a1305}
+.gv-step.done:before,.gv-step.now:before{background:#d4af37}
+.gv-step.now{color:#fff}
+.gv-step.now i{background:#fff4d4;border-color:#fff;color:#1a1305;box-shadow:0 0 0 4px #d4af3744;animation:gv-pulse 2s ease-in-out infinite}
+@keyframes gv-pulse{50%{box-shadow:0 0 0 7px #d4af3722}}
+.gv-step.final i{width:34px;height:34px;font-size:16px;border-color:#d4af37}
+.gv-step.final:before{top:16px}
+
+/* мой статус */
+.gv-me{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:20px;border:1px solid var(--line);background:var(--card2)}
+.gv-me-ico{font-size:26px;line-height:1}
+.gv-me b{display:block;font-size:15px;margin-bottom:2px}
+.gv-me.ok{border-color:#1faa5b66;background:linear-gradient(135deg,#0f2a1c,#0e0e11)}
+.gv-me.go{border-color:#d4af3766;background:linear-gradient(135deg,#2a2010,#0e0e11)}
+.gv-me.out{border-color:#6d2b32;background:linear-gradient(135deg,#2a1215,#0e0e11)}
+
+/* как это работает */
+.gv-points{display:flex;flex-direction:column;gap:10px}
+.gv-point{display:flex;gap:12px;align-items:flex-start;font-size:14px;line-height:1.45;color:#e2e2e8}
+.gv-point b{flex:0 0 24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;background:#3b2c12;color:#ffd98a}
+
+/* детали и призы */
+.gv-rules{display:flex;flex-direction:column;gap:10px}
+.gv-p{font-size:14px;line-height:1.55;color:#e2e2e8;overflow-wrap:anywhere}
+.gv-p b{color:#f3cf74;font-weight:800}
+.gv-prize{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:18px;background:var(--card2);border:1px solid var(--line)}
+.gv-prize.gold{border-color:#d4af3788;background:linear-gradient(135deg,#2b2110,#0e0e11)}
+.gv-prize.silver{border-color:#b9bcc588;background:linear-gradient(135deg,#232428,#0e0e11)}
+.gv-prize.bronze{border-color:#cd7f3288;background:linear-gradient(135deg,#2a1b10,#0e0e11)}
+.gv-prize-ico{flex:0 0 32px;text-align:center;font-size:26px;line-height:1}
+.gv-prize-body{display:flex;flex-direction:column;min-width:0}
+.gv-prize-place{font-size:12px;color:var(--muted);font-weight:600}
+.gv-prize-name{font-weight:750;font-size:15px;overflow-wrap:anywhere}
+
+/* таблица */
+.gv-rank{display:grid;grid-template-columns:36px 1fr auto;align-items:center;gap:10px;padding:10px 12px;border-radius:16px;background:var(--card2);border:1px solid transparent}
+.gv-rank b{text-align:center;font-size:18px}
+.gv-rank span{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere;font-weight:650}
+.gv-rank em{font-style:normal}
+.gv-rank.prize{background:linear-gradient(135deg,#241c0e,#0e0e11);border-color:#d4af3733}
+.gv-rank.me{border-color:#fff}
+.gv-cut{display:flex;align-items:center;gap:10px;font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:#a89f8d}
+.gv-cut:before,.gv-cut:after{content:"";flex:1;height:1px;background:repeating-linear-gradient(90deg,#d4af3766 0 6px,transparent 6px 12px)}
+
+/* победители */
+.gv-wgroup{display:flex;flex-direction:column;gap:2px;margin-top:6px}
+.gv-wgroup:first-of-type{margin-top:0}
+.gv-stage-title{font-size:13px;font-weight:800;color:#d4af37;letter-spacing:.3px}
+.gv-win{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px dashed #3a3a42}
+.gv-win:last-child{border-bottom:0}
+.gv-win.me .gv-win-name{color:#fff4d4}
+.gv-win-who{display:flex;align-items:center;gap:10px;min-width:0}
+.gv-win-place{flex:0 0 30px;text-align:center;font-size:20px}
+.gv-win-name{font-weight:700;overflow-wrap:anywhere}
+.gv-win .pill{white-space:normal;text-align:right}
+button.gv-cta{margin-top:4px;background:linear-gradient(180deg,#ffe9a8,#d4af37);color:#1a1305;box-shadow:0 8px 24px #d4af3733}
+
+/* админка: редактор */
+.gv-modes{display:flex;flex-direction:column;gap:8px}
+button.gv-mode{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:13px 16px;border-radius:18px;background:var(--card2);border:1px solid var(--line)}
+button.gv-mode small{font-weight:500;font-size:12px;color:var(--muted)}
+button.gv-mode.on{border-color:#d4af37;background:linear-gradient(135deg,#2a2010,#0e0e11)}
+button.gv-mode.on small{color:#e9cf8a}
+.gv-info{font-size:13px;line-height:1.5;color:#e2e2e8;background:#d4af3710;border:1px solid #d4af3733;border-radius:16px;padding:12px 14px}
+.gv-prize-edit{display:grid;grid-template-columns:30px 1fr;gap:8px;align-items:center;font-size:20px;text-align:center}
+button.gv-x{padding:8px 14px;background:transparent;border:1px solid var(--line);color:var(--muted)}
+
+/* админка: идущий розыгрыш */
+.gv-stage-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:16px;background:var(--card2);border-left:3px solid #3a3122}
+.gv-stage-row.done{border-left-color:#1faa5b}
+.gv-stage-row.now{border-left-color:#d4af37}
+.gv-admin-win{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.gv-admin-win:last-child{border-bottom:0}
+.gv-admin-win-side{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.gv-admin-win-side button{padding:8px 14px;font-size:13px}
