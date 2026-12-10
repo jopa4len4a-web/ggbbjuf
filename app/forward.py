@@ -1,5 +1,5 @@
-"""Отдельный бот для заявок: присылает «#номер / телефон / банк» и удаляет сообщение,
-когда заявка завершена или отменена. Токен и получатели задаются в уголке кодера.
+"""Отдельный бот для заявок: присылает «#номер / телефон / банк / остаток», обновляет остаток
+после каждой выплаты и удаляет сообщение, когда заявка завершена или отменена. Токен и получатели задаются в уголке кодера.
 Подключается из main.py и не меняет остальную логику: слушает уведомления Core."""
 import asyncio
 import logging
@@ -7,12 +7,14 @@ import re
 import time
 from contextlib import suppress
 
+from . import money
 from .core import Core
 from .errors import Err
 from .telegram import BotAPI, TelegramError
 
 log = logging.getLogger("forward")
-EVENTS = ("order_new", "order_done", "order_cancelled")
+EVENTS = ("order_new", "order_done", "order_cancelled", "payment_sent", "payment_void", "dispute_resolved")
+REFRESH = ("payment_sent", "payment_void", "dispute_resolved")  # меняют остаток; первым аргументом идёт id выплаты
 FINISH_WORD = {"order_done": "завершена", "order_cancelled": "отменена"}
 TOKEN_RE = re.compile(r"\d{6,12}:[A-Za-z0-9_-]{30,50}")
 MAX_IDS = 20
@@ -104,7 +106,7 @@ class Forwarder:
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    async def _run(self, event, order_id, *_):
+    async def _run(self, event, first, *_):
         try:
             cfg = self.cfg()
             if not cfg["token"]:
@@ -112,17 +114,35 @@ class Forwarder:
             api = BotAPI(cfg["token"])
             if event == "order_new":
                 if cfg["on"]:
-                    await self._send(api, cfg["ids"], order_id)
+                    await self._send(api, cfg["ids"], first)
+            elif event in REFRESH:
+                payment = self.core.payment(first)
+                if payment:
+                    await self._refresh(api, payment["order_id"])
             else:
-                await self._finish(api, order_id, FINISH_WORD[event])
+                await self._finish(api, first, FINISH_WORD[event])
         except Exception:
             log.exception("Бот заявок: ошибка обработки %s", event)
+
+    def _text(self, order) -> str:
+        left = money.fmt(self.core.left(order))
+        return f"#{order['id']}\n{order['phone']}\n{order['bank']}\n{left} {order['currency']}"
+
+    async def _refresh(self, api, order_id):
+        """После выплаты, отмены выплаты или решённого спора обновляем остаток в уже отправленных сообщениях."""
+        order = self.core.order(order_id)
+        if not order:
+            return
+        text = self._text(order)
+        for row in self.db.all("SELECT chat_id,message_id FROM fwd_msgs WHERE order_id=?", order_id):
+            with suppress(TelegramError):  # «сообщение не изменилось» и удалённые вручную сообщения не ошибка
+                await api.call("editMessageText", chat_id=row["chat_id"], message_id=row["message_id"], text=text)
 
     async def _send(self, api, ids, order_id):
         order = self.core.order(order_id)
         if not order:
             return
-        text = f"#{order['id']}\n{order['phone']}\n{order['bank']}"
+        text = self._text(order)
         for cid in ids:
             if self.db.one("SELECT 1 FROM fwd_msgs WHERE order_id=? AND chat_id=?", order_id, cid):
                 continue  # заявка вернулась в очередь: второй раз не дублируем
