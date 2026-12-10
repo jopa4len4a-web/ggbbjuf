@@ -9,6 +9,7 @@ import uvicorn
 from app import cards as _cards  # noqa: F401  (номер карты в реквизитах: патч применяется при импорте)
 from app import config as config_module
 from app import core as core_module
+from app import forward  # отдельный бот заявок (настройка в уголке кодера)
 from app.account import Account
 from app.bot import Bot
 from app.core import Core
@@ -46,6 +47,7 @@ def build():
     if not cfg.bot_token:
         sys.exit("Не задан BOT_TOKEN")
     core = Core(DB(cfg.data_dir / "twaraga.db"), cfg)
+    forward.install(core)
     account = Account(cfg)
     account.sweep_on = lambda: core.settings()["sweep_on"] == "1"
     wallet = Wallet(account)
@@ -72,7 +74,9 @@ def build():
             await asyncio.gather(*tasks, return_exceptions=True)
             await account.stop()
 
-    return cfg, create_app(core, deposits, account, lifespan, bot, wallet)
+    web_app = create_app(core, deposits, account, lifespan, bot, wallet)
+    forward.mount(web_app, core)
+    return cfg, web_app
 
 
 if __name__ == "__main__":
