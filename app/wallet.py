@@ -19,6 +19,12 @@ START_CMD = {"cryptobot": "/checks", "xrocket": "/cheques"}
 
 # Обновили регулярки: добавили "сколько", "create check" и т.д.
 AMOUNT_ASK = re.compile(r"сумм|amount|введите|enter|сколько", re.I)
+# После суммы CryptoBot просит «количество активаций, чтобы создать мультичек».
+# Нам нужен обычный чек на одно использование: ищем его кнопку, а если кнопки нет, отвечаем «1».
+ACTIVATIONS_ASK = re.compile(r"(пришлите|введите|укажите|send|enter)[^.]{0,60}(количеств|number of)[^.]{0,20}(активац|activation)", re.I)
+SINGLE_BTN = re.compile(r"одноразов|обычн|один раз|единожд|1 актив|one[- ]?time|single|regular|создать чек|create check", re.I)
+MULTI_WORD = re.compile(r"мульти|multi", re.I)
+ACTIVATIONS_IN_TEXT = re.compile(r"(?:количество\s+активаций|активаций|activations)\s*:\s*\**\s*(\d[\d\s,.]*)", re.I)
 # У xRocket после команды может быть отдельный шаг выбора типа чека
 # (Персональный / Мульти-чек / Rocket-чек / Доска чеков) — нам нужен именно персональный,
 # на одного получателя, как в CryptoBot.
@@ -44,6 +50,13 @@ def _link_url(message):
         if parse_link(url):
             return url
     return ""
+
+
+def _activations(text):
+    """Сколько активаций у созданного чека, если бот это написал (иначе 0)."""
+    match = ACTIVATIONS_IN_TEXT.search(text or "")
+    digits = re.sub(r"\D", "", match.group(1)) if match else ""
+    return int(digits) if digits else 0
 
 
 class Wallet:
@@ -79,6 +92,12 @@ class Wallet:
                 ids.add(message.id)
                 return message
         raise Err("Бот не ответил за %d сек. Откройте чат с ним на аккаунте и проверьте вручную" % WAIT)
+
+    async def _press(self, entity, ids, button):
+        """Жмёт кнопку: Inline-кнопку (.data) кликом, Reply-кнопку отправкой её текста."""
+        if getattr(button, "data", None):
+            return await self._act(entity, ids, button.click)
+        return await self._act(entity, ids, lambda: self.account.client.send_message(entity, button.text))
 
     async def _session(self, provider, work):
         account = self.account
@@ -131,10 +150,30 @@ class Wallet:
             for _ in range(10):
                 url = _link_url(message)
                 if url:
+                    # Мультичек на N активаций списал бы сумму N раз: такую ссылку не отдаём.
+                    count = _activations(message.raw_text)
+                    if count > 1:
+                        raise Err(f"{TITLES[provider]}: бот создал мультичек на {count} активаций, "
+                                  "а нужен чек на одно использование")
                     return url
 
                 text = message.raw_text or ""
                 buttons = _buttons(message)
+
+                # 0. Бот предлагает мультичек («Пришлите количество активаций»). Нужен обычный чек:
+                # нажимаем кнопку обычного чека, а если её нет, отвечаем «1» (одна активация).
+                if ACTIVATIONS_ASK.search(text):
+                    singles = [b for b in buttons if not MULTI_WORD.search(getattr(b, "text", "") or "")]
+                    single = buttons_like(singles, SINGLE_BTN, done, "single")
+                    if single:
+                        done.add("single")
+                        message = await self._press(entity, ids, single)
+                    elif "activations" not in done:
+                        done.add("activations")
+                        message = await self._act(entity, ids, lambda: client.send_message(entity, "1"))
+                    else:
+                        break
+                    continue
 
                 # 1. Бот спрашивает сумму (если в тексте есть "введите сумму" и нет ещё не нажатой
                 # кнопки USDT; "asset" передаём как ключ, чтобы уже нажатая или оставшаяся на
@@ -159,15 +198,13 @@ class Wallet:
                 if not pick:
                     break
 
-                # 3. Жмём кнопку: если это Inline-кнопка (.data), делаем click(),
-                # если Reply-кнопка (просто текст) — отправляем её текст сообщением.
-                if hasattr(pick, "data") and pick.data:
-                    message = await self._act(entity, ids, pick.click)
-                else:
-                    message = await self._act(entity, ids, lambda: client.send_message(entity, pick.text))
+                # 3. Жмём кнопку.
+                message = await self._press(entity, ids, pick)
 
+            labels = [getattr(b, "text", "") for b in _buttons(message) if getattr(b, "text", "")]
             raise Err(f"{TITLES[provider]}: не дошли до ссылки на чек. Последний ответ бота: "
-                      + (message.raw_text or "—")[:200])
+                      + (message.raw_text or "—")[:200]
+                      + (f" Кнопки: {', '.join(labels)[:150]}" if labels else ""))
 
         return await self._session(provider, work)
 
