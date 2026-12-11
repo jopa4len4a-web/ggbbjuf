@@ -147,6 +147,7 @@ class Wallet:
         async def work(entity, ids):
             message = await self._act(entity, ids, lambda: client.send_message(entity, START_CMD[provider]))
             done = set()
+            trail = [START_CMD[provider]]  # что именно мы делали: попадает в текст ошибки для диагностики
             for _ in range(10):
                 url = _link_url(message)
                 if url:
@@ -167,9 +168,11 @@ class Wallet:
                     single = buttons_like(singles, SINGLE_BTN, done, "single")
                     if single:
                         done.add("single")
+                        trail.append(f"кнопка «{single.text}»")
                         message = await self._press(entity, ids, single)
                     elif "activations" not in done:
                         done.add("activations")
+                        trail.append("1")
                         message = await self._act(entity, ids, lambda: client.send_message(entity, "1"))
                     else:
                         break
@@ -181,6 +184,7 @@ class Wallet:
                 if "amount" not in done and AMOUNT_ASK.search(text) \
                         and not buttons_like(buttons, ASSET_BTN, done, "asset"):
                     done.add("amount")
+                    trail.append(amount)
                     message = await self._act(entity, ids, lambda: client.send_message(entity, amount))
                     continue
 
@@ -199,12 +203,14 @@ class Wallet:
                     break
 
                 # 3. Жмём кнопку.
+                trail.append(f"кнопка «{pick.text}»")
                 message = await self._press(entity, ids, pick)
 
             labels = [getattr(b, "text", "") for b in _buttons(message) if getattr(b, "text", "")]
             raise Err(f"{TITLES[provider]}: не дошли до ссылки на чек. Последний ответ бота: "
                       + (message.raw_text or "—")[:200]
-                      + (f" Кнопки: {', '.join(labels)[:150]}" if labels else ""))
+                      + (f" Кнопки: {', '.join(labels)[:150]}." if labels else "")
+                      + f" Шаги [v2]: {' → '.join(trail)}")
 
         return await self._session(provider, work)
 
