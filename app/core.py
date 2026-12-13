@@ -546,9 +546,13 @@ class Core(Perks):
         left = self.left(order)
         if left <= 0 or left >= threshold:
             return
-        if any(p["status"] == "disputed" for p in self.payments(order_id)):
+        payments = self.payments(order_id)
+        # Автозакрытие разрешено только после подтверждения получателем всех выплат.
+        if not any(p["status"] == "received" for p in payments):
             return
-        paid = sum(p["amount"] for p in self.payments(order_id) if p["status"] not in ("void", "lost"))
+        if any(p["status"] in PENDING for p in payments):
+            return
+        paid = sum(p["amount"] for p in payments if p["status"] not in ("void", "lost"))
         refund = self._refund(order, paid)
         with self.db.tx():
             self._set_order(order_id, status="done", refunded=refund)
@@ -570,7 +574,6 @@ class Core(Perks):
                 order_id, amount, now + minutes * 60, now)
             self._set_order(order_id)
         await self.notify("payment_sent", cur.lastrowid)
-        await self._maybe_auto_close(order_id, actor)
         return cur.lastrowid
 
     async def void_payment(self, actor, payment_id):
@@ -608,6 +611,7 @@ class Core(Perks):
             raise Err("Ответ по этой выплате уже не требуется")
         self.db.run("UPDATE payments SET status='received' WHERE id=?", payment_id)
         await self.notify("payment_received", payment_id)
+        await self._maybe_auto_close(order["id"], user_id)
 
     async def not_received(self, user_id, payment_id):
         payment = self.payment(payment_id)
@@ -638,14 +642,11 @@ class Core(Perks):
 
     def settlement(self, order, force=False):
         payments = [p for p in self.payments(order["id"]) if p["status"] not in ("void", "lost")]
-        if not force:
-            if any(p["status"] == "disputed" for p in payments):
-                raise Err("Есть спор. Сначала нажмите «Деньги не пришли» или «Деньги пришли»")
-            grace = int(self.settings()["grace_min"]) * 60
-            waits = [p["deadline"] + grace - self.now() for p in payments if p["status"] == "sent"]
-            if waits and max(waits) > 0:
-                raise Err(f"Клиент ещё может ответить (около {(max(waits) + 59) // 60} мин). "
-                          "Дождитесь ответа или отмените выплату, если деньги не отправлялись")
+        # force может обходить обычные ограничения, но не подтверждение получения.
+        if any(p["status"] == "disputed" for p in payments):
+            raise Err("Есть спор. Сначала разрешите спор по выплате")
+        if any(p["status"] == "sent" for p in payments):
+            raise Err("Нельзя завершить заявку: получатель ещё не подтвердил приход всех выплат")
         paid = sum(p["amount"] for p in payments)
         return paid, self._refund(order, paid)
 
