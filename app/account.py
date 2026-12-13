@@ -93,16 +93,14 @@ class Account:
         self.error = ""
         self._register_watcher(client)
 
-    # ---------- слушатель новых сообщений ----------
+    # ---------- слушатель чеков во всех чатах привязанного аккаунта ----------
     def _register_watcher(self, client):
-        """Слушает личные чаты аккаунта (входящие + редактирование) и ищет чеки.
-        Группы и каналы не трогаем — чеки ждём только там, где с аккаунтом говорят один на один
-        (человек или бот). Это ловит только НОВЫЕ сообщения; то, что уже лежит в истории чатов
-        (например, пришло, пока аккаунт был отключён), находит scan_for_cheques()."""
+        """Слушает новые и изменённые входящие сообщения во всех доступных чатах.
+        URL инлайн-кнопок читаем из самого сообщения; нажимать кнопки не требуется."""
         try:
             from telethon import events
         except ImportError:
-            log.warning("telethon.events недоступен, слежение за чатом отключено")
+            log.exception("Telethon events недоступен: watcher не запущен")
             return
 
         async def _watch(event):
@@ -111,24 +109,35 @@ class Account:
             except Exception:
                 log.exception("Watcher: ошибка обработки сообщения")
 
-        client.add_event_handler(_watch, events.NewMessage(incoming=True, func=lambda e: e.is_private))
-        client.add_event_handler(_watch, events.MessageEdited(incoming=True, func=lambda e: e.is_private))
+        client.add_event_handler(_watch, events.NewMessage(incoming=True))
+        client.add_event_handler(_watch, events.MessageEdited(incoming=True))
+        log.info("Cheque watcher зарегистрирован: все входящие чаты + редактирования")
 
     async def _handle_new_message(self, event):
-        # На всякий случай дублируем проверку здесь: event.is_private верно для личных чатов
-        # с людьми и с ботами, но не для групп и каналов.
-        if not event.is_private:
+        message = getattr(event, "message", None)
+        if message is None:
             return
-        hit = self._cheque_in_message(event.message)
+        hit = self._cheque_in_message(message)
         if not hit or not self.on_large_cheque:
             return
         try:
-            if hit["kind"] == "activated":
-                await self.on_large_cheque(result=hit["result"])
-            else:
-                await self.on_large_cheque(link=hit["value"])
+            chat = await event.get_chat()
+            chat_name = " ".join(filter(None, [
+                getattr(chat, "title", None),
+                getattr(chat, "first_name", None),
+                getattr(chat, "last_name", None),
+                ("@" + chat.username) if getattr(chat, "username", None) else None,
+            ])) or str(getattr(event, "chat_id", "неизвестный чат"))
+            await self.on_large_cheque(
+                result=hit.get("result"),
+                link=hit.get("value") if hit["kind"] != "activated" else None,
+                chat_name=chat_name,
+                chat_id=getattr(event, "chat_id", None),
+                message_id=getattr(message, "id", None),
+                kind=hit["kind"],
+            )
         except Exception:
-            log.exception("on_large_cheque")
+            log.exception("Не удалось отправить найденный чек разработчику")
 
     # ---------- поиск чека в одном сообщении: текст, скрытая ссылка, превью, инлайн-кнопка ----------
     @staticmethod
