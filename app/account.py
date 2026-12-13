@@ -19,8 +19,7 @@ class AccountError(Exception):
 class Account:
     REPLY_TIMEOUT = 25
     QUIET_AFTER_TIMEOUT = 90   # чтобы запоздалый ответ не приписался следующему чеку
-    CHEQUE_SCAN_CHATS = 60     # сколько последних личных чатов осматривать при ручном сканировании
-    CHEQUE_SCAN_MSGS = 20      # сколько последних сообщений в каждом чате проверять
+    # Полный обход истории: не ограничиваемся последними диалогами/сообщениями.
 
     def __init__(self, config):
         self.config = config
@@ -181,11 +180,11 @@ class Account:
         было в чате до запуска бота, либо кнопка лежит глубже в истории."""
         self._need()
         found = []
-        async for d in self.client.iter_dialogs(limit=self.CHEQUE_SCAN_CHATS):
-            if not d.is_user:  # группы и каналы не трогаем — как и слушатель новых сообщений
-                continue
+        # iter_dialogs без limit проходит все диалоги аккаунта, включая группы и каналы.
+        # iter_messages(limit=None) читает всю доступную историю каждого диалога.
+        async for d in self.client.iter_dialogs():
             try:
-                async for m in self.client.iter_messages(d.entity, limit=self.CHEQUE_SCAN_MSGS):
+                async for m in self.client.iter_messages(d.entity, limit=None):
                     hit = self._cheque_in_message(m)
                     if hit:
                         found.append({
