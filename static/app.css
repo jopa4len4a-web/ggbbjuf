@@ -37,3 +37,20 @@ nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;rig
 .admin-tab.on{background:var(--card2);border-color:var(--accent);color:var(--text);box-shadow:inset 0 0 0 1px var(--accent)}
 .admin-tab:active{transform:scale(.97)}
 @media(min-width:520px){.admin-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}}
+
+
+/* Аккуратные карточки долгов */
+.debtor-item{display:flex;flex-direction:column;gap:13px;padding:15px 0;border-bottom:1px solid var(--line);min-width:0}
+.debtor-item:last-child{border-bottom:0;padding-bottom:0}
+.debtor-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.debtor-person{display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere}
+.debtor-person b{font-size:15px;line-height:1.35;overflow-wrap:anywhere}
+.debtor-head .pill{flex:0 0 auto;font-variant-numeric:tabular-nums}
+.debtor-actions{display:flex;gap:9px;width:100%;min-width:0}
+.debtor-actions button{flex:1 1 0;min-width:0;min-height:50px;padding:11px 10px;border-radius:16px;font-size:13px;line-height:1.25;white-space:normal;overflow-wrap:anywhere}
+.admin-tabs{display:flex;flex-wrap:wrap;gap:9px}
+.admin-tab{flex:1 1 92px;min-width:0;white-space:normal;text-align:center}
+@media(max-width:380px){
+ .debtor-actions{flex-direction:column}
+ .debtor-actions button{width:100%;min-height:46px}
+}
