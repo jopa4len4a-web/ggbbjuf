@@ -23,7 +23,7 @@ DEFAULTS = {
     "rate": "0", "currency": "₽", "min_usd": "1500", "max_usd": "500000",
     "accepting": "1", "hours_enabled": "0", "hours_from": "10:00", "hours_to": "22:00",
     "tz_offset": "3", "work_days": "1234567", "timer_min": "15", "grace_min": "10",
-    "auto_credit_max": "100000", "auto_close_left": "99900", "ref_enabled": "0", "ref_percent": "50", "bot_username": "",
+    "auto_credit_max": "100000", "ref_enabled": "0", "ref_percent": "50", "bot_username": "",
     "emoji_pack": "", "emoji_map": "{}", "footer_on": "1", "footer_user": "OwnerParadoxy",
     "sub_enabled": "1", "sub_names": "0", "plans_seeded": "0", "emoji_link": "", "sticker_link": "",
     "dev_admin": "1", "sweep_on": "1", "support_user": "swaptwaraga",
@@ -530,40 +530,6 @@ class Core(Perks):
                       f"{money.fmt(left)} {order['currency']}, вы ввели {money.fmt(amount)}")
         return amount
 
-    def auto_close_threshold(self) -> int:
-        return int(self.settings()["auto_close_left"])
-
-    async def _maybe_auto_close(self, order_id, actor):
-        """Если остаток по заявке опустился ниже порога из настроек (по умолчанию 999) —
-        закрываем её автоматически, как мелкий «хвост» после почти полной выплаты.
-        Если по заявке есть открытый спор — ничего не делаем и ждём ручного решения."""
-        order = self.order(order_id)
-        if not order or order["status"] != "active":
-            return
-        threshold = self.auto_close_threshold()
-        if threshold <= 0:
-            return
-        left = self.left(order)
-        if left <= 0 or left >= threshold:
-            return
-        payments = self.payments(order_id)
-        # Автозакрытие разрешено только после подтверждения получателем всех выплат.
-        if not any(p["status"] == "received" for p in payments):
-            return
-        if any(p["status"] in PENDING for p in payments):
-            return
-        paid = sum(p["amount"] for p in payments if p["status"] not in ("void", "lost"))
-        refund = self._refund(order, paid)
-        with self.db.tx():
-            self._set_order(order_id, status="done", refunded=refund)
-            if refund:
-                self._move(order["user_id"], refund, f"Остаток по заявке #{order_id}", actor)
-            self.db.run("DELETE FROM states WHERE order_id=?", order_id)
-            debt = self._debt(order, paid, actor)
-        await self.notify("order_done", order_id)
-        if debt:
-            await self.notify("debt_set", order["user_id"])
-
     async def give(self, actor, order_id, amount_raw, excess=False):
         amount = self.check_amount(actor, order_id, amount_raw, excess)
         now = self.now()
@@ -585,7 +551,6 @@ class Core(Perks):
             raise Err("Эту выплату уже нельзя отменить")
         self.db.run("UPDATE payments SET status='void' WHERE id=?", payment_id)
         await self.notify("payment_void", payment_id)
-        await self._maybe_auto_close(payment["order_id"], actor)
 
     async def resolve_dispute(self, actor, payment_id, arrived: bool):
         payment = self.payment(payment_id)
@@ -605,7 +570,6 @@ class Core(Perks):
                             + ("менеджер отметил поступление, ждём подтверждения получателя"
                                if arrived else "деньги не пришли"), from_staff=True)
         await self.notify("dispute_resolved", payment_id, actor)
-        await self._maybe_auto_close(order["id"], actor)
 
     async def received(self, user_id, payment_id):
         payment = self.payment(payment_id)
@@ -616,7 +580,6 @@ class Core(Perks):
             raise Err("Ответ по этой выплате уже не требуется")
         self.db.run("UPDATE payments SET status='received' WHERE id=?", payment_id)
         await self.notify("payment_received", payment_id)
-        await self._maybe_auto_close(order["id"], user_id)
 
     async def not_received(self, user_id, payment_id):
         payment = self.payment(payment_id)
