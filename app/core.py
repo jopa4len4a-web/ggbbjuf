@@ -243,7 +243,7 @@ class Core(Perks):
             raise Err("Акции настраивает только владелец")
         new = {}
         try:
-            for key in ("rate", "min_usd", "max_usd", "auto_credit_max", "auto_close_left"):
+            for key in ("rate", "min_usd", "max_usd", "auto_credit_max"):
                 if key in data:
                     new[key] = money.parse(data[key])
             if "ref_percent" in data:
@@ -264,8 +264,6 @@ class Core(Perks):
                     raise Err("Часовой пояс: от -12 до +14")
         except (ValueError, TypeError) as exc:
             raise Err("Проверьте числа в настройках") from exc
-        if "auto_close_left" in new and new["auto_close_left"] > 100_000_000_00:
-            raise Err("Порог авто-закрытия слишком большой")
         for key in ("hours_from", "hours_to"):
             if key in data:
                 if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(data[key])):
