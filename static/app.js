@@ -118,6 +118,12 @@ const ICONS = {
   plus: "M12 5v14M5 12h14",
   list: "M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",
   gear: "M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5",
+  orders: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
+  finance: "M3 7h18v13H3zM3 7l2-3h14l2 3M7 12h5M16 15h1",
+  settings: "M4 6h16M4 12h16M4 18h16M8 4v4M15 10v4M10 16v4",
+  operations: "M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M17 11a3 3 0 1 0 0-6M17 15h1a3 3 0 0 1 3 3v2",
+  tools: "M14 6a5 5 0 0 0-6.5 6.5L3 17l4 4 4.5-4.5A5 5 0 0 0 18 10l-3 3-4-4z",
+  developer: "m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"
   gift: "M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7C9 7 7 6 7 4.5S9.5 2.5 12 7c2.5-4.5 5-4 5-2.5S15 7 12 7z",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c.7-4 3.6-5.5 7.5-5.5s6.8 1.5 7.5 5.5",
   empty: "M4 13l2.5-8h11L20 13v6H4zM4 13h5l1 2h4l1-2h5",
@@ -675,7 +681,7 @@ function orderScreen(o, mode) {
 function settingsScreen() {
   const s = S.admin.settings;
   const owner = S.user.role === "owner";
-  const money = ["rate", "min_usd", "max_usd", "auto_credit_max", "auto_close_left"];
+  const money = ["rate", "min_usd", "max_usd", "auto_credit_max"];
   const base = (k) => (money.includes(k) ? (s[k] / 100).toString() : s[k]);
   const box = (key, label) => {
     const input = h("input", { type: "checkbox" });
@@ -1106,24 +1112,31 @@ function giveawaysScreen() {
 
 function adminScreen() {
   const owner = S.user.role === "owner";
-  const tabs = S.admin ? [["orders", "Заявки"]] : [];
-  if (owner && S.admin) tabs.push(
-    ["settings", "Настройки"],
-    ["finance", "Финансы"],
-    ["operations", "Управление"],
-    ["tools", "Инструменты"]
-  );
-  if (S.developer) tabs.push(["developer", "👨‍💻 Уголок кодера"]);
-  if (!tabs.some(([k]) => k === adminTab)) adminTab = tabs[0][0];
+  const tabs = S.admin ? [
+    ["orders", "Заявки", "orders"],
+    ["finance", "Финансы", "finance"],
+    ["settings", "Настройки", "settings"],
+    ["operations", "Управление", "operations"],
+    ["tools", "Инструменты", "tools"]
+  ] : [];
+  if (S.developer) tabs.push(["developer", "Разработчик", "developer"]);
+  if (!tabs.some(([key]) => key === adminTab)) adminTab = tabs[0]?.[0] || "developer";
   const screens = {
     orders: () => orderList(S.admin.orders, "staff"),
-    settings: settingsScreen,
     finance: balanceScreen,
+    settings: settingsScreen,
     operations: () => [...adminsScreen(), ...referralAdmin(), ...promotionsScreen(), ...promoAdmin(), ...giveawaysScreen()],
     tools: () => [...reviewScreen(), ...broadcastScreen(), ...accountScreen()],
     developer: developerScreen
   };
-  return [h("div", { class: "tabs" }, tabs.map(([k, name]) => btn(name, k === adminTab ? "on" : "", () => { adminTab = k; render(); }))), ...screens[adminTab]()];
+  const nav = h("div", { class: "admin-tabs" }, tabs.map(([key, label, glyph]) => {
+    const button = h("button", { class: key === adminTab ? "admin-tab on" : "admin-tab", type: "button",
+      onclick: () => { adminTab = key; render(); } },
+      icon(glyph), h("span", {}, label));
+    button.setAttribute("aria-label", label);
+    return button;
+  }));
+  return [nav, ...(screens[adminTab] ? screens[adminTab]() : [])];
 }
 
 function footer(username) {
