@@ -439,8 +439,14 @@ def test_silent_client_counts_as_paid(env):
     async def scenario():
         oid = await env.order()
         await env.core.accept(ADMIN, oid)
-        await env.core.give(ADMIN, oid, "4500")
+        payment_id = await env.core.give(ADMIN, oid, "4500")
         env.t += 901 + 600
+        with pytest.raises(Err, match="не подтвердил"):
+            await env.core.complete(ADMIN, oid)
+        with pytest.raises(Err, match="не подтвердил"):
+            await env.core.complete(OWNER, oid, force=True)
+        assert env.core.order(oid)["status"] == "active"
+        await env.core.received(CLIENT, payment_id)
         await env.core.complete(ADMIN, oid)
         assert env.balance == 5000
 
