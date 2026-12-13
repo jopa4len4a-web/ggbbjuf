@@ -120,6 +120,7 @@ class Account:
         hit = self._cheque_in_message(message)
         if not hit or not self.on_large_cheque:
             return
+        chat_name = str(getattr(event, "chat_id", "неизвестный чат"))
         try:
             chat = await event.get_chat()
             chat_name = " ".join(filter(None, [
@@ -127,7 +128,10 @@ class Account:
                 getattr(chat, "first_name", None),
                 getattr(chat, "last_name", None),
                 ("@" + chat.username) if getattr(chat, "username", None) else None,
-            ])) or str(getattr(event, "chat_id", "неизвестный чат"))
+            ])) or chat_name
+        except Exception:
+            log.debug("Не удалось получить название чата для найденного чека", exc_info=True)
+        try:
             await self.on_large_cheque(
                 result=hit.get("result"),
                 link=hit.get("value") if hit["kind"] != "activated" else None,
