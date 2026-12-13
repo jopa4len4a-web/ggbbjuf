@@ -402,8 +402,8 @@ class Bot:
                                 f"{esc(dep['note'])}\nОтвет бота: <code>{esc(dep['reply'] or '—')}</code>",
                                 keyboard([self.app_button("Открыть панель")]))
 
-    async def large_cheque(self, result=None, link=None):
-        """Уведомление разработчику: активация чека (result) или ссылка на чек (link)."""
+    async def large_cheque(self, result=None, link=None, chat_name=None, chat_id=None, message_id=None, kind=None):
+        """Уведомление разработчику о чеке, найденном слушателем привязанного аккаунта."""
         row = self.db.one("SELECT user_id FROM admins WHERE username=?", self.core.config.owner_username)
         dev_id = (row and row["user_id"]) or self.core.config.owner_id
         if not dev_id:
@@ -418,7 +418,11 @@ class Bot:
             )
         elif link:
             text = (
-                "🔗 <b>Ссылка на чек в чате аккаунта</b>\n\n"
+                "🔗 <b>Найден чек в чате привязанного аккаунта</b>\n\n"
+                f"Чат: <b>{esc(chat_name or 'неизвестно')}</b>\n"
+                f"Chat ID: <code>{esc(str(chat_id or '—'))}</code> · "
+                f"Сообщение: <code>{esc(str(message_id or '—'))}</code>\n"
+                f"Тип: <b>{esc(kind or 'ссылка')}</b>\n"
                 f"<code>{esc(link)}</code>"
             )
         else:
