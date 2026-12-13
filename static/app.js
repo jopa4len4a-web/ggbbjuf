@@ -935,9 +935,21 @@ function developerScreen() {
   ];
 }
 
+let chequeScanResults = null;
 function reviewScreen() {
-  if (!S.admin.review.length) return [card(muted("Чеков на проверке нет"))];
-  return S.admin.review.map((d) => card(
+  const scan = S.developer?.account?.connected ? card(title("Поиск чеков в истории аккаунта"),
+    muted("Полный обход всех диалогов и доступной истории. Проверяются текст, скрытые ссылки, предпросмотр и URL-кнопки."),
+    btn("Просканировать все чаты", "ghost", async () => {
+      const result = await act("dev.scan_cheques", {});
+      if (result) { chequeScanResults = result.found || []; render(); }
+    }),
+    chequeScanResults === null ? null : chequeScanResults.length
+      ? chequeScanResults.map((x) => card(h("b", {}, x.chat_name),
+          muted(`Чат ${x.chat_id} · сообщение ${x.msg_id} · ${when(x.date)}`),
+          kv("Тип", x.kind === "button" ? "Инлайн-кнопка" : x.kind === "link" ? "Ссылка" : "Ответ бота"),
+          muted(x.value)))
+      : muted("Чеки не найдены")) : null;
+  const reviews = S.admin.review.length ? S.admin.review.map((d) => card(
     h("div", { class: "between" }, title(`Чек #${d.id}`), pill(d.provider, "amber")),
     kv("Клиент", who({ ...d, id: d.user_id })), kv("Причина", d.note || "—"), kv("Прочитано", d.asset ? `${d.asset_amount} ${d.asset}` : "—"),
     muted("Ответ бота: " + (d.reply || "нет")),
@@ -945,7 +957,8 @@ function reviewScreen() {
     field("dep" + d.id, "Зачислить, $", { inputmode: "decimal" }),
     h("div", { class: "row" },
       btn("Зачислить", "green", async () => { if (await ask(`Зачислить ${val("dep" + d.id)} $?`)) act("admin.deposit", { id: d.id, decision: "credit", usd: val("dep" + d.id) }, "Зачислено"); }),
-      btn("Отклонить", "red", async () => { if (await ask("Отклонить чек?")) act("admin.deposit", { id: d.id, decision: "reject" }, "Отклонён"); }))));
+      btn("Отклонить", "red", async () => { if (await ask("Отклонить чек?")) act("admin.deposit", { id: d.id, decision: "reject" }, "Отклонён"); })))) : [card(muted("Чеков на проверке нет"))];
+  return [scan, ...reviews];
 }
 
 function accountScreen() {
