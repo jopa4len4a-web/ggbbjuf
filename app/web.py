@@ -113,6 +113,7 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
                     broadcast=core.last_broadcast(), plans=core.plans(), promos=core.promos(), richest=core.richest(),
                     emoji_count=len(json.loads(s["emoji_map"])),
                     totals=db.one("SELECT COUNT(*) users, COALESCE(SUM(balance),0) balance FROM users"),
+                    turnover=db.one("SELECT COALESCE(SUM(usd),0) amount FROM orders WHERE status='done'")["amount"],
                     debtors=core.debtors(),
                     giveaway=giveaway,
                     giveaway_stages=core.giveaway_stages(giveaway["id"]) if giveaway else [],
