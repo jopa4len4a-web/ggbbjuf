@@ -1011,7 +1011,7 @@ function balanceScreen() {
   const person = (x) => x.name + (x.username ? ` (@${x.username})` : "");
   const debtors = S.admin.debtors || [];
   return [
-    card(title("Балансы клиентов"), kv("Пользователей", t.users), kv("Сумма на балансах", fmt(t.balance) + " $"),
+    card(title("Балансы клиентов"), kv("Пользователей", t.users), kv("Сумма на балансах", fmt(t.balance) + " $"), kv("Суммарный оборот бота", fmt(t.turnover) + " $"),
       r ? kv("Топ-1 по балансу", `${person(r)} · ${fmt(r.balance)} $`) : muted("Пока ни у кого нет денег на балансе")),
     card(title("Долги"), debtors.length ? debtors.map((d) => h("div", { class: "kv" },
       h("div", { class: "between" }, h("b", {}, person(d)), pill(fmt(d.debt) + " $", "amber")),
