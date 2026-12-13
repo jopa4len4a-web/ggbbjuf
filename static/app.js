@@ -60,11 +60,23 @@ function ask(text) {
 }
 
 async function api(path, body) {
-  const res = await fetch("/api/" + path, {
-    method: body ? "POST" : "GET",
-    headers: { "X-Init-Data": tg?.initData || "", "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  let res;
+  try {
+    res = await fetch("/api/" + path, {
+      method: body ? "POST" : "GET",
+      headers: { "X-Init-Data": tg?.initData || "", "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+      cache: "no-store",
+    });
+  } catch (error) {
+    if (error.name === "AbortError") throw new Error("Сервер не ответил за 12 секунд. Проверьте запуск приложения и попробуйте снова.");
+    throw new Error("Не удалось связаться с сервером. Проверьте интернет и попробуйте снова.");
+  } finally {
+    clearTimeout(timeout);
+  }
   const data = await res.json().catch(() => ({ error: "Сервер не отвечает" }));
   if (!res.ok) { const e = new Error(data.error || "Ошибка"); e.status = res.status; throw e; }
   return data;
@@ -105,7 +117,9 @@ async function refresh() {
     if (S && key && !key.startsWith("msg")) return;
     if (v === version) apply(state);
   } catch (e) {
-    if (!S) view.replaceChildren(card(title("Не удалось открыть"), muted(e.message)));
+    if (!S) view.replaceChildren(card(title("Не удалось загрузить приложение"),
+      muted(e.message),
+      btn("Повторить", "primary wide", () => { view.replaceChildren(card(muted("Подключаемся…"))); refresh(); })));
   }
 }
 
