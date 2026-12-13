@@ -585,6 +585,7 @@ class Core(Perks):
             raise Err("Эту выплату уже нельзя отменить")
         self.db.run("UPDATE payments SET status='void' WHERE id=?", payment_id)
         await self.notify("payment_void", payment_id)
+        await self._maybe_auto_close(payment["order_id"], actor)
 
     async def resolve_dispute(self, actor, payment_id, arrived: bool):
         payment = self.payment(payment_id)
@@ -604,6 +605,7 @@ class Core(Perks):
                             + ("менеджер отметил поступление, ждём подтверждения получателя"
                                if arrived else "деньги не пришли"), from_staff=True)
         await self.notify("dispute_resolved", payment_id, actor)
+        await self._maybe_auto_close(order["id"], actor)
 
     async def received(self, user_id, payment_id):
         payment = self.payment(payment_id)
