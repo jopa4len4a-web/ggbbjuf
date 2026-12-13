@@ -1111,7 +1111,6 @@ function giveawaysScreen() {
 }
 
 function adminScreen() {
-  const owner = S.user.role === "owner";
   const tabs = S.admin ? [
     ["orders", "Заявки", "orders"],
     ["finance", "Финансы", "finance"],
@@ -1119,7 +1118,7 @@ function adminScreen() {
     ["operations", "Управление", "operations"],
     ["tools", "Инструменты", "tools"]
   ] : [];
-  if (S.developer) tabs.push(["developer", "Разработчик", "developer"]);
+  if (S.developer) tabs.push(["developer", "Уголок кодера", "developer"]);
   if (!tabs.some(([key]) => key === adminTab)) adminTab = tabs[0]?.[0] || "developer";
   const screens = {
     orders: () => orderList(S.admin.orders, "staff"),
