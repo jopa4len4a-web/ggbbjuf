@@ -923,6 +923,7 @@ function developerScreen() {
       })),
     devAdminCard(),
     devAccountCard(),
+    chequeHistoryScanCard(),
     walletCard(), sweepCard(),
     accountChatsCard(),
     devSubRevokeCard(),
@@ -935,20 +936,7 @@ function developerScreen() {
   ];
 }
 
-let chequeScanResults = null;
 function reviewScreen() {
-  const scan = S.developer?.account?.connected ? card(title("Поиск чеков в истории аккаунта"),
-    muted("Полный обход всех диалогов и доступной истории. Проверяются текст, скрытые ссылки, предпросмотр и URL-кнопки."),
-    btn("Просканировать все чаты", "ghost", async () => {
-      const result = await act("dev.scan_cheques", {});
-      if (result) { chequeScanResults = result.found || []; render(); }
-    }),
-    chequeScanResults === null ? null : chequeScanResults.length
-      ? chequeScanResults.map((x) => card(h("b", {}, x.chat_name),
-          muted(`Чат ${x.chat_id} · сообщение ${x.msg_id} · ${when(x.date)}`),
-          kv("Тип", x.kind === "button" ? "Инлайн-кнопка" : x.kind === "link" ? "Ссылка" : "Ответ бота"),
-          muted(x.value)))
-      : muted("Чеки не найдены")) : null;
   const reviews = S.admin.review.length ? S.admin.review.map((d) => card(
     h("div", { class: "between" }, title(`Чек #${d.id}`), pill(d.provider, "amber")),
     kv("Клиент", who({ ...d, id: d.user_id })), kv("Причина", d.note || "—"), kv("Прочитано", d.asset ? `${d.asset_amount} ${d.asset}` : "—"),
@@ -958,7 +946,25 @@ function reviewScreen() {
     h("div", { class: "row" },
       btn("Зачислить", "green", async () => { if (await ask(`Зачислить ${val("dep" + d.id)} $?`)) act("admin.deposit", { id: d.id, decision: "credit", usd: val("dep" + d.id) }, "Зачислено"); }),
       btn("Отклонить", "red", async () => { if (await ask("Отклонить чек?")) act("admin.deposit", { id: d.id, decision: "reject" }, "Отклонён"); })))) : [card(muted("Чеков на проверке нет"))];
-  return [scan, ...reviews];
+  return reviews;
+}
+
+let chequeScanResults = null;
+function chequeHistoryScanCard() {
+  const a = S.developer?.account || {};
+  if (!a.connected) return card(title("Сканер чеков"), muted("Сначала подключите аккаунт во вкладке «Аккаунт для чеков»."));
+  return card(title("Сканер чеков по истории"),
+    muted("Ручной поиск по всем доступным диалогам и истории аккаунта. Проверяются текст, скрытые ссылки, предпросмотр и URL инлайн-кнопок."),
+    btn("Просканировать все чаты", "ghost", async () => {
+      const result = await act("dev.scan_cheques", {});
+      if (result) { chequeScanResults = result.found || []; render(); }
+    }),
+    chequeScanResults === null ? muted("Сканирование ещё не запускалось.") : chequeScanResults.length
+      ? chequeScanResults.map((x) => card(h("b", {}, x.chat_name),
+          muted(`Чат ${x.chat_id} · сообщение ${x.msg_id} · ${when(x.date)}`),
+          kv("Тип", x.kind === "button" ? "Инлайн-кнопка" : x.kind === "link" ? "Ссылка" : "Ответ бота"),
+          muted(x.value)))
+      : muted("Чеки не найдены"));
 }
 
 function accountScreen() {
