@@ -113,6 +113,7 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
                     broadcast=core.last_broadcast(), plans=core.plans(), promos=core.promos(), richest=core.richest(),
                     emoji_count=len(json.loads(s["emoji_map"])),
                     totals=db.one("SELECT COUNT(*) users, COALESCE(SUM(balance),0) balance FROM users"),
+                    debtors=core.debtors(),
                     giveaway=giveaway,
                     giveaway_stages=core.giveaway_stages(giveaway["id"]) if giveaway else [],
                     giveaway_winners=core.giveaway_winners(),
@@ -149,6 +150,8 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
             return {"amount": core.check_amount(uid, num(), body.get("amount"), body.get("excess") is True)}
         elif name == "admin.debt_clear":
             core.clear_debt(uid, body.get("user"), body.get("amount"))
+        elif name == "admin.debt_charge":
+            core.charge_debt_from_balance(uid, body.get("user"), body.get("amount"))
         elif name == "order.complete":
             await core.complete(uid, num(), bool(body.get("force")), body.get("expect"))
         elif name == "order.cancel":
@@ -207,6 +210,9 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
             if not wallet:
                 raise Err("Кошельки не подключены")
             return {"link": await core.make_cheque(uid, wallet, body.get("provider"), body.get("amount"))}
+        elif name == "dev.scan_cheques":
+            core.require_developer(uid)
+            return {"found": await account.scan_for_cheques()}
         elif name == "dev.clean":
             core.require_developer(uid)
             from .cheques import BOTS
