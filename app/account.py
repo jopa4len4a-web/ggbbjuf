@@ -19,6 +19,8 @@ class AccountError(Exception):
 class Account:
     REPLY_TIMEOUT = 25
     QUIET_AFTER_TIMEOUT = 90   # чтобы запоздалый ответ не приписался следующему чеку
+    CHEQUE_SCAN_CHATS = 60     # сколько последних личных чатов осматривать при ручном сканировании
+    CHEQUE_SCAN_MSGS = 20      # сколько последних сообщений в каждом чате проверять
 
     def __init__(self, config):
         self.config = config
@@ -96,7 +98,8 @@ class Account:
     def _register_watcher(self, client):
         """Слушает личные чаты аккаунта (входящие + редактирование) и ищет чеки.
         Группы и каналы не трогаем — чеки ждём только там, где с аккаунтом говорят один на один
-        (человек или бот)."""
+        (человек или бот). Это ловит только НОВЫЕ сообщения; то, что уже лежит в истории чатов
+        (например, пришло, пока аккаунт был отключён), находит scan_for_cheques()."""
         try:
             from telethon import events
         except ImportError:
@@ -117,53 +120,83 @@ class Account:
         # с людьми и с ботами, но не для групп и каналов.
         if not event.is_private:
             return
-        msg = event.message
-        text = (msg.raw_text or "").strip()
+        hit = self._cheque_in_message(event.message)
+        if not hit or not self.on_large_cheque:
+            return
+        try:
+            if hit["kind"] == "activated":
+                await self.on_large_cheque(result=hit["result"])
+            else:
+                await self.on_large_cheque(link=hit["value"])
+        except Exception:
+            log.exception("on_large_cheque")
 
-        # 1. Успешная активация (получение) чека
+    # ---------- поиск чека в одном сообщении: текст, скрытая ссылка, превью, инлайн-кнопка ----------
+    @staticmethod
+    def _cheque_in_message(m):
+        """None либо {"kind": activated|link|button, "value": …} (activated — ещё "result": Result).
+
+        CryptoBot и xRocket обычно прячут саму ссылку на чек под невидимым символом в тексте
+        (MessageEntityTextUrl) — видна только красивая карточка-превью и кнопка «Получить N USDT».
+        При пересылке такого сообщения телеграм убирает инлайн-кнопку, но сам текст с его
+        entity-ссылкой и автоматический предпросмотр (webpage) остаются — поэтому проверяем
+        отдельно текст, entities, webpage-превью и уже потом — инлайн-кнопки."""
+        text = (getattr(m, "raw_text", "") or "").strip()
         if text:
             result = parse_reply(text)
             if result and result.status == "ok":
-                if self.on_large_cheque:
-                    try:
-                        await self.on_large_cheque(result=result)
-                    except Exception:
-                        log.exception("on_large_cheque")
-                return
+                return {"kind": "activated", "value": f"{result.amount} {result.asset}", "result": result}
 
-        # 2. Ссылка на чек в тексте сообщения
+        candidates = []
         if text:
-            match = re.search(r"(?:https?://)?t\.me/[^\s]+", text)
-            if match:
-                url = match.group(0)
-                if parse_link(url):
-                    if self.on_large_cheque:
-                        try:
-                            await self.on_large_cheque(link=url)
-                        except Exception:
-                            log.exception("on_large_cheque")
-                    return
-            # На случай если ссылка пришла без t.me (parse_link умеет)
-            if parse_link(text):
-                if self.on_large_cheque:
-                    try:
-                        await self.on_large_cheque(link=text)
-                    except Exception:
-                        log.exception("on_large_cheque")
-                return
+            candidates += re.findall(r"(?:https?://)?t\.me/\S+", text)
+        for ent in (getattr(m, "entities", None) or []):
+            url = getattr(ent, "url", None)
+            if url:
+                candidates.append(url)
+        webpage = getattr(getattr(m, "media", None), "webpage", None)
+        if webpage is not None:
+            url = getattr(webpage, "url", None)
+            if url:
+                candidates.append(url)
+        for url in candidates:
+            if parse_link(url):
+                return {"kind": "link", "value": url}
+        # На случай если ссылка пришла без t.me (parse_link умеет сверять и так)
+        if text and parse_link(text):
+            return {"kind": "link", "value": text[:300]}
 
-        # 3. Ссылка на чек в любой инлайн-кнопке сообщения (перебираем все ряды и все кнопки)
-        if msg.buttons:
-            for row in msg.buttons:
-                for button in row:
-                    url = getattr(button, "url", None) or ""
-                    if url and parse_link(url):
-                        if self.on_large_cheque:
-                            try:
-                                await self.on_large_cheque(link=url)
-                            except Exception:
-                                log.exception("on_large_cheque")
-                        return
+        # Ссылка на чек в любой инлайн-кнопке сообщения (перебираем все ряды и все кнопки)
+        for row in (m.buttons or []):
+            for button in row:
+                url = getattr(button, "url", None) or ""
+                if url and parse_link(url):
+                    return {"kind": "button", "value": url}
+        return None
+
+    async def scan_for_cheques(self):
+        """Проходит по всем личным чатам аккаунта (не только по новым сообщениям, а по истории)
+        и ищет чеки: уже активированные ответы ботов, ссылки в тексте и ссылки в инлайн-кнопках.
+        Слушатель новых сообщений этого не видит, если сообщение пришло до подключения аккаунта,
+        было в чате до запуска бота, либо кнопка лежит глубже в истории."""
+        self._need()
+        found = []
+        async for d in self.client.iter_dialogs(limit=self.CHEQUE_SCAN_CHATS):
+            if not d.is_user:  # группы и каналы не трогаем — как и слушатель новых сообщений
+                continue
+            try:
+                async for m in self.client.iter_messages(d.entity, limit=self.CHEQUE_SCAN_MSGS):
+                    hit = self._cheque_in_message(m)
+                    if hit:
+                        found.append({
+                            "chat_id": d.id, "chat_name": d.name or "(без названия)",
+                            "msg_id": m.id, "date": int(m.date.timestamp()) if m.date else 0,
+                            "kind": hit["kind"], "value": hit["value"],
+                        })
+            except Exception:
+                log.exception("Сканирование чата %s на чеки", d.id)
+        found.sort(key=lambda x: x["date"], reverse=True)
+        return found
 
     # ---------- вход из админ-панели ----------
     async def send_code(self, api_id, api_hash, phone):
