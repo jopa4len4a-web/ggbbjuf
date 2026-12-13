@@ -594,12 +594,15 @@ class Core(Perks):
         if payment["status"] != "disputed":
             raise Err("Спор по этой выплате уже закрыт")
         with self.db.tx():
+            # Решение менеджера не подменяет подтверждение получателя.
+            # Если менеджер считает, что деньги пришли, возвращаем выплату в ожидание ответа клиента.
             self.db.run("UPDATE payments SET status=? WHERE id=?",
-                        "received" if arrived else "lost", payment_id)
+                        "sent" if arrived else "lost", payment_id)
             self._set_order(order["id"])
             self.add_system(order["id"], actor,
-                            f"Спор по выплате {money.fmt(payment['amount'])} решён: деньги "
-                            + ("пришли" if arrived else "не пришли"), from_staff=True)
+                            f"Спор по выплате {money.fmt(payment['amount'])} решён: "
+                            + ("менеджер отметил поступление, ждём подтверждения получателя"
+                               if arrived else "деньги не пришли"), from_staff=True)
         await self.notify("dispute_resolved", payment_id, actor)
 
     async def received(self, user_id, payment_id):
