@@ -217,3 +217,9 @@ footer a{color:#a9c8ff}
   html{scroll-behavior:auto}
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+/* Page titles establish a clear reading order on every primary screen. */
+.page-heading{padding:9px 0 17px;border-bottom:1px solid var(--line);margin:0 0 3px}
+.page-kicker{margin-bottom:6px;color:#8091ac;font-size:9px;font-weight:760;letter-spacing:.17em}
+.page-heading h1{font-size:clamp(27px,7vw,34px);line-height:1.08;font-weight:780;letter-spacing:-.065em;color:#f1f5fc}
+@media(max-width:380px){.page-heading{padding:7px 0 14px}.page-heading h1{font-size:28px}}
