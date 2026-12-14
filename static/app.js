@@ -1162,6 +1162,28 @@ function footer(username) {
 
 function go(name) { tab = name; openOrder = null; render(); scrollTo(0, 0); }
 
+function pageHeading() {
+  const pages = {
+    swap: ["TWARAGASWAP", "Обмен"],
+    deposit: ["БАЛАНС", "Пополнение"],
+    bonus: ["ПРОГРАММА", "Бонусы"],
+    profile: ["АККАУНТ", "Профиль"],
+    giveaway: ["СООБЩЕСТВО", "Розыгрыш"],
+    orders: ["ИСТОРИЯ", "Мои заявки"],
+  };
+  const adminPages = {
+    orders: "Заявки", finance: "Финансы", settings: "Настройки",
+    operations: "Управление", tools: "Инструменты", developer: "Разработчик"
+  };
+  const pair = tab === "admin"
+    ? ["ПАНЕЛЬ УПРАВЛЕНИЯ", adminPages[adminTab] || "Админ"]
+    : (pages[tab] || ["TWARAGASWAP", ""]);
+  if (!pair[1]) return null;
+  return h("div", { class: "page-heading" },
+    h("div", { class: "page-kicker" }, pair[0]),
+    h("h1", {}, pair[1]));
+}
+
 function render() {
   const focus = document.activeElement?.dataset?.key, pos = focus ? document.activeElement.selectionStart : null;
   const status = document.getElementById("status");
@@ -1185,7 +1207,8 @@ function render() {
       admin: adminScreen 
     }[tab]();
   }
-  view.replaceChildren(...content.flat().filter(Boolean));
+  const heading = order ? null : pageHeading();
+  view.replaceChildren(...(heading ? [heading, ...content.flat().filter(Boolean)] : content.flat().filter(Boolean)));
   if (S.footer) view.append(footer(S.footer));
   const screen = order ? "order" + order.id : tab + (tab === "admin" ? adminTab : "");
   if (screen !== render.screen) {
