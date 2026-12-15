@@ -57,6 +57,18 @@ class Core(Perks):
             db.run("INSERT OR IGNORE INTO admins(username,is_owner,added) VALUES(?,1,?)",
                    config.owner_username, self.now())
             db.run("UPDATE admins SET is_owner=1 WHERE username=?", config.owner_username)
+            # Перенос привязки разработчика при смене username без потери Telegram user_id.
+            if config.owner_username != "ownerparadoxy":
+                legacy = db.one("SELECT user_id, is_owner FROM admins WHERE username=?", "ownerparadoxy")
+                current = db.one("SELECT user_id FROM admins WHERE username=?", config.owner_username)
+                if legacy:
+                    if current:
+                        db.run("UPDATE admins SET user_id=COALESCE(user_id,?), is_owner=1 WHERE username=?",
+                               legacy["user_id"], config.owner_username)
+                        db.run("DELETE FROM admins WHERE username=?", "ownerparadoxy")
+                    else:
+                        db.run("UPDATE admins SET username=?, is_owner=1 WHERE username=?",
+                               config.owner_username, "ownerparadoxy")
             if config.owner_id:
                 db.run("UPDATE admins SET user_id=NULL WHERE user_id=? AND username<>?",
                        config.owner_id, config.owner_username)
