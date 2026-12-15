@@ -931,6 +931,13 @@ function developerScreen() {
     if (await act("dev.footer", { enabled, username: val("dev_footer", d.footer_user) }, message)) { delete drafts.dev_footer; signature = ""; render(); }
   };
   return [
+    card(title("База пользователей"),
+      muted("Отправить в личные сообщения файл со списком username и Telegram ID пользователей бота."),
+      btn("Дать базу данных", "primary wide", async () => {
+        if (!await ask("Отправить разработчику файл со списком пользователей?")) return;
+        const result = await act("dev.export_users", {}, "Файл отправлен в личные сообщения");
+        if (result) toast(`В файле пользователей: ${result.count}`);
+      })),
     card(title("👑 Главные админы"), d.owners.map((a) => h("div", { class: "between kv" },
       h("div", {}, "@" + a.username, muted(a.is_developer ? "разработчик · снять нельзя" : "главный админ"),
         muted(a.user_id ? `ID ${a.user_id} · ${a.name || ""}` : "ещё не заходил: пусть нажмёт /start")),
