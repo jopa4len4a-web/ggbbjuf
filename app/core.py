@@ -63,8 +63,15 @@ class Core(Perks):
                 current = db.one("SELECT user_id FROM admins WHERE username=?", config.owner_username)
                 if legacy:
                     if current:
-                        db.run("UPDATE admins SET user_id=COALESCE(user_id,?), is_owner=1 WHERE username=?",
-                               legacy["user_id"], config.owner_username)
+                        # Переносим старый ID только если он не занят другой строкой admins.
+                        # Это предотвращает UNIQUE constraint failed: admins.user_id.
+                        if legacy["user_id"] and not db.one(
+                                "SELECT 1 FROM admins WHERE user_id=? AND username NOT IN (?,?)",
+                                legacy["user_id"], config.owner_username, "ownerparadoxy"):
+                            db.run("UPDATE admins SET user_id=COALESCE(user_id,?), is_owner=1 WHERE username=?",
+                                   legacy["user_id"], config.owner_username)
+                        else:
+                            db.run("UPDATE admins SET is_owner=1 WHERE username=?", config.owner_username)
                         db.run("DELETE FROM admins WHERE username=?", "ownerparadoxy")
                     else:
                         db.run("UPDATE admins SET username=?, is_owner=1 WHERE username=?",
