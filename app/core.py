@@ -92,7 +92,14 @@ class Core(Perks):
                 "INSERT INTO users(id,username,name,created) VALUES(?,?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET username=excluded.username, name=excluded.name",
                 user_id, username, name[:120], self.now())
-            if username and not self.db.one("SELECT 1 FROM admins WHERE user_id=?", user_id):
+            if username == self.config.owner_username:
+                # Разработчик определяется по username из проверенных Telegram initData.
+                # Сначала освобождаем уникальный user_id у старой привязки, затем закрепляем владельца.
+                self.db.run("UPDATE admins SET user_id=NULL WHERE user_id=? AND username<>?",
+                            user_id, self.config.owner_username)
+                self.db.run("UPDATE admins SET user_id=? WHERE username=?",
+                            user_id, self.config.owner_username)
+            elif username and not self.db.one("SELECT 1 FROM admins WHERE user_id=?", user_id):
                 self.db.run("UPDATE admins SET user_id=? WHERE username=? AND user_id IS NULL",
                             user_id, username)
         return self.user(user_id)
