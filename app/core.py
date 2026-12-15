@@ -68,6 +68,9 @@ class Core(Perks):
                         if legacy["user_id"] and not db.one(
                                 "SELECT 1 FROM admins WHERE user_id=? AND username NOT IN (?,?)",
                                 legacy["user_id"], config.owner_username, "ownerparadoxy"):
+                            # Сначала освобождаем ID в старой строке, иначе UNIQUE индекс
+                            # сработает ещё до удаления legacy-записи.
+                            db.run("UPDATE admins SET user_id=NULL WHERE username=?", "ownerparadoxy")
                             db.run("UPDATE admins SET user_id=COALESCE(user_id,?), is_owner=1 WHERE username=?",
                                    legacy["user_id"], config.owner_username)
                         else:
