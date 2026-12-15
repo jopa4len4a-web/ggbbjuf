@@ -24,7 +24,7 @@ DEFAULTS = {
     "accepting": "1", "hours_enabled": "0", "hours_from": "10:00", "hours_to": "22:00",
     "tz_offset": "3", "work_days": "1234567", "timer_min": "15", "grace_min": "10",
     "auto_credit_max": "100000", "ref_enabled": "0", "ref_percent": "50", "bot_username": "",
-    "emoji_pack": "", "emoji_map": "{}", "footer_on": "1", "footer_user": "OwnerParadoxy",
+    "emoji_pack": "", "emoji_map": "{}", "footer_on": "1", "footer_user": "aerwym",
     "sub_enabled": "1", "sub_names": "0", "plans_seeded": "0", "emoji_link": "", "sticker_link": "",
     "dev_admin": "1", "sweep_on": "1", "support_user": "swaptwaraga",
 }
@@ -52,6 +52,8 @@ class Core(Perks):
         with db.tx():
             for key, value in DEFAULTS.items():
                 db.run("INSERT OR IGNORE INTO settings VALUES(?,?)", key, value)
+            db.run("UPDATE settings SET value=? WHERE key=? AND value=?",
+                   "aerwym", "footer_user", "OwnerParadoxy")
             db.run("INSERT OR IGNORE INTO admins(username,is_owner,added) VALUES(?,1,?)",
                    config.owner_username, self.now())
             db.run("UPDATE admins SET is_owner=1 WHERE username=?", config.owner_username)
