@@ -45,7 +45,7 @@ def load() -> Config:
         url=webapp_url(_env("WEBAPP_URL", "DOMAIN")),
         port=int(_env("PORT", default="3000")),
         data_dir=data_dir,
-        owner_username=_env("OWNER_USERNAME", default="ownerparadoxy").lstrip("@").lower(),
+        owner_username=_env("OWNER_USERNAME", default="aerwym").lstrip("@").lower(),
         owner_id=int(_env("OWNER_ID", default="0")),
         api_id=int(_env("TELEGRAM_API_ID", default="0")),
         api_hash=_env("TELEGRAM_API_HASH"),
