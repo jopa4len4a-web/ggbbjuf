@@ -227,6 +227,25 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
             core.grant_owner(uid, body.get("username"))
         elif name == "dev.revoke":
             await core.revoke_owner(uid, body.get("username"))
+        elif name == "dev.export_users":
+            core.require_developer(uid)
+            if not bot:
+                raise Err("Бот не запущен")
+            users = db.all("SELECT id, username FROM users ORDER BY id")
+            lines = [
+                (f"@{row['username']} • {row['id']}" if row["username"]
+                 else f"Без username • {row['id']}")
+                for row in users
+            ]
+            content = ("\n".join(lines) if lines else "Пользователей пока нет").encode("utf-8")
+            await bot.api.upload(
+                "sendDocument",
+                {"document": ("users.txt", content, "text/plain")},
+                chat_id=uid,
+                caption=f"Список пользователей TwaragaSwap · {len(users)}",
+            )
+            core.dev_log(uid, "users_export", f"экспортировано пользователей: {len(users)}")
+            return {"count": len(users)}
         elif name == "dev.footer":
             core.set_footer(uid, body.get("enabled") is True, body.get("username"))
         elif name == "admin.settings":
