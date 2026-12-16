@@ -1233,12 +1233,16 @@ function initTelegramChrome() {
 
   try {
     tg.ready?.();
-    tg.setHeaderColor?.("#1a1a24");
-    tg.setBackgroundColor?.("#050507");
+    tg.setHeaderColor?.("#0b0b0d");
+    tg.setBackgroundColor?.("#0b0b0d");
 
-    // Оставляем обычную шапку Telegram: в fullscreen системные значки
-    // накладываются на контент приложения.
-    tg.expand?.();
+    // Полноэкранный режим включает прозрачную нативную панель Telegram.
+    // На старых клиентах используем обычное разворачивание Mini App.
+    if (tg.isVersionAtLeast?.("8.0") && typeof tg.requestFullscreen === "function") {
+      if (!tg.isFullscreen) tg.requestFullscreen();
+    } else {
+      tg.expand?.();
+    }
 
     // Нативная стрелка Telegram: возвращает на главный экран,
     // а с главного экрана закрывает Mini App.
