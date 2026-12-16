@@ -58,7 +58,7 @@ nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;rig
 /* Верхняя область Telegram и гирлянда. Вынесено во внешний CSS из-за CSP style-src 'self'. */
 :root {
       --top-safe: max(
-        64px,
+        42px,
         var(--tg-content-safe-area-inset-top,
           var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px))
         )
@@ -89,7 +89,7 @@ nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;rig
 
     /* Оставляем отдельное место под всю высоту гирлянды. */
     main {
-      margin-top: 124px;
+      margin-top: 66px;
       position: relative;
       z-index: 1;
     }
@@ -116,12 +116,12 @@ nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;rig
     }
 
     .brand .mark {
-      width: 46px;
-      height: 46px;
-      border-radius: 15px;
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
       object-fit: cover;
-      border: 1px solid #ffffff24;
-      box-shadow: 0 5px 18px #0009;
+      border: 0;
+      box-shadow: none;
     }
 
     header .pill {
@@ -135,10 +135,10 @@ nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;rig
     #garland-container {
       background: transparent;
       position: absolute;
-      top: calc(76px + var(--top-safe));
+      top: calc(58px + var(--top-safe));
       left: 0;
       width: 100%;
-      height: 116px;
+      height: 78px;
       z-index: 2;
       pointer-events: none;
       overflow: visible;
@@ -155,7 +155,7 @@ nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;rig
     .garland-wire-edge {
       fill: none;
       stroke: #b7aa96;
-      stroke-width: 8;
+      stroke-width: 4;
       stroke-linecap: round;
       opacity: 1;
       filter: drop-shadow(0 1px 2px #000);
@@ -165,7 +165,7 @@ nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;rig
     .garland-wire {
       fill: none;
       stroke: #050505;
-      stroke-width: 3.8;
+      stroke-width: 2.1;
       stroke-linecap: round;
       filter: drop-shadow(0 1px 2px #000);
     }
@@ -173,7 +173,7 @@ nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;rig
     .garland-wire-highlight {
       fill: none;
       stroke: #292929;
-      stroke-width: .9;
+      stroke-width: .55;
       stroke-linecap: round;
       opacity: .95;
       pointer-events: none;
