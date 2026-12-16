@@ -872,7 +872,14 @@ function devMediaEl(m) {
     e.target.disabled = false;
   });
 }
+function devOpenMiniApp(url) {
+  if (!url) return toast("У кнопки нет ссылки", true);
+  if (/^https?:\\/\\/t\\.me\\//i.test(url) && tg?.openTelegramLink) tg.openTelegramLink(url);
+  else if (tg?.openLink) tg.openLink(url);
+  else window.open(url, "_blank", "noopener");
+}
 async function devPress(m, b) {
+  if (b.type === "web_app") { devOpenMiniApp(b.url); return; }
   if (b.type === "url") { if (tg?.openLink) tg.openLink(b.url); else window.open(b.url, "_blank", "noopener"); return; }
   if (b.type !== "callback") return toast("Этот тип кнопки не поддерживается", true);
   try {
@@ -907,7 +914,7 @@ function devChatCard() {
   return card(h("div", { class: "dv-head" }, btn("‹ К чатам", "back", () => { devChat = null; devMsgs = []; render(); }), title(devChat.name),
       btn("↻", "ghost", () => devLoadMsgs(true), { "aria-label": "Обновить" })),
     box,
-    kb ? h("div", { class: "dv-kb" }, kb.map((row) => h("div", { class: "dv-row" }, row.map((b) => btn(b.text, "dv-btn", () => devSend(b.text)))))) : null,
+    kb ? h("div", { class: "dv-kb" }, kb.map((row) => h("div", { class: "dv-row" }, row.map((b) => btn(b.text, "dv-btn", () => b.type === "web_app" ? devOpenMiniApp(b.url) : devSend(b.text)))))) : null,
     h("div", { class: "composer" }, field("devmsg", "", { maxlength: 4096, placeholder: "Сообщение от имени аккаунта…", "aria-label": "Сообщение" }),
       btn("📎", "ghost", () => file.click(), { "aria-label": "Файл" }), file, btn("➤", "primary", send, { "aria-label": "Отправить" })),
     muted("Это тот же аккаунт, что во вкладке «Аккаунт». Действия пишутся в журнал разработчика."));
