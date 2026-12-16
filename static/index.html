@@ -83,6 +83,7 @@
     }
 
     #garland-container {
+      background: transparent;
       position: absolute;
       top: calc(59px + var(--top-safe));
       left: 0;
@@ -94,6 +95,7 @@
     }
 
     #garland-container svg {
+      background: transparent;
       display: block;
       width: 100%;
       height: 100%;
@@ -166,14 +168,14 @@
 
   <div id="garland-container" aria-hidden="true">
     <svg viewBox="0 0 1200 145" preserveAspectRatio="none">
-      <path class="garland-wire" d="M 0,8
+      <path class="garland-wire" fill="none" d="M 0,8
            C 55,8 75,48 145,48
            C 215,48 240,112 340,112
            C 440,112 465,18 565,18
            C 650,18 675,69 760,69
            C 855,69 875,125 970,125
            C 1060,125 1090,8 1200,8" />
-      <path class="garland-wire-highlight" d="M 0,8
+      <path class="garland-wire-highlight" fill="none" d="M 0,8
            C 55,8 75,48 145,48
            C 215,48 240,112 340,112
            C 440,112 465,18 565,18
