@@ -57,12 +57,7 @@ nav,#nav{position:fixed!important;inset:auto 12px calc(10px + env(safe-area-inse
 
 /* Верхняя область Telegram и гирлянда. Вынесено во внешний CSS из-за CSP style-src 'self'. */
 :root {
-      --top-safe: max(
-        15px,
-        var(--tg-content-safe-area-inset-top,
-          var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px))
-        )
-      );
+      --top-safe: 10px;
     }
 
     #top-safe-spacer {
