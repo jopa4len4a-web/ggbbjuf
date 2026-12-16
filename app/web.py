@@ -124,11 +124,14 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
             data["admin"] = admin
         if core.is_developer(uid):
             data["developer"] = {
+                "corner_access": core.dev_corner_users(),
                 "footer_on": s["footer_on"] == "1", "footer_user": s["footer_user"],
                 "owners": [a for a in core.admins() if a["is_owner"]],
                 "emoji_link": s["emoji_link"], "sticker_link": s["sticker_link"],
                 "admin_on": s["dev_admin"] != "0", "sweep_on": s["sweep_on"] == "1",
                 "wallets": wallet.configured() if wallet else {}, "account": account.status()}
+        elif core.has_dev_corner(uid):
+            data["developer"] = {"corner_only": True, "account": account.status()}
         return data
 
     async def act(uid, name, body):
@@ -223,6 +226,10 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
         elif name == "dev.sub_revoke":
             core.require_developer(uid)
             core.revoke_subscription(uid, body.get("user"))
+        elif name == "dev.corner_grant":
+            core.grant_dev_corner(uid, body.get("username"))
+        elif name == "dev.corner_revoke":
+            core.revoke_dev_corner(uid, body.get("username"))
         elif name == "dev.grant":
             core.grant_owner(uid, body.get("username"))
         elif name == "dev.revoke":
@@ -351,7 +358,7 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
         uid = authorize(request)
         if uid is None:
             raise Err("Откройте приложение из Telegram заново")
-        core.require_developer(uid)
+        core.require_dev_corner(uid)
         return uid
 
     def chat_id(value):
