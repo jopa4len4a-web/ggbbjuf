@@ -440,7 +440,11 @@ class Account:
                         is_callback = (KeyboardButtonCallback and isinstance(b, KeyboardButtonCallback))
                         is_url = (KeyboardButtonUrl and isinstance(b, KeyboardButtonUrl))
                         
-                        if is_callback:
+                        button_class = type(b).__name__.lower()
+                        web_app_url = getattr(b, "url", "") if ("webview" in button_class or "web_app" in button_class) else ""
+                        if web_app_url:
+                            item.update(type="web_app", url=web_app_url)
+                        elif is_callback:
                             item.update(type="callback", data=base64.b64encode(b.data).decode("ascii"))
                         elif is_url:
                             item.update(type="url", url=getattr(b, "url", ""))
@@ -448,7 +452,18 @@ class Account:
                     if line:
                         inline.append(line)
             elif ReplyKeyboardMarkup and isinstance(markup, ReplyKeyboardMarkup):
-                reply = [[{"text": getattr(b, "text", "")[:64]} for b in row.buttons] for row in markup.rows if row.buttons]
+                reply = []
+                for row in markup.rows:
+                    line = []
+                    for b in row.buttons:
+                        item = {"text": getattr(b, "text", "")[:64]}
+                        button_class = type(b).__name__.lower()
+                        web_app_url = getattr(b, "url", "") if ("webview" in button_class or "web_app" in button_class) else ""
+                        if web_app_url:
+                            item.update(type="web_app", url=web_app_url)
+                        line.append(item)
+                    if line:
+                        reply.append(line)
         except Exception as exc:
             log.error("Ошибка чтения клавиатуры: %s", exc)
 
