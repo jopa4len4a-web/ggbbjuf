@@ -1228,8 +1228,44 @@ function tick() {
   }
 }
 
-tg?.ready(); tg?.expand();
-try { tg?.setHeaderColor?.("#0b0b0d"); tg?.setBackgroundColor?.("#0b0b0d"); } catch { /* старый клиент */ }
+function initTelegramChrome() {
+  if (!tg) return;
+
+  try {
+    tg.ready?.();
+    tg.setHeaderColor?.("#0b0b0d");
+    tg.setBackgroundColor?.("#0b0b0d");
+
+    // В полноэкранном режиме Telegram делает системную шапку прозрачной.
+    // В старых клиентах оставляем обычное разворачивание Mini App.
+    if (tg.isVersionAtLeast?.("8.0") && typeof tg.requestFullscreen === "function") {
+      if (!tg.isFullscreen) tg.requestFullscreen();
+    } else {
+      tg.expand?.();
+    }
+
+    // Нативная стрелка Telegram: возвращает на главный экран,
+    // а с главного экрана закрывает Mini App.
+    if (tg.BackButton) {
+      tg.BackButton.show();
+      tg.BackButton.onClick(() => {
+        if (openOrder) {
+          openOrder = null;
+          render();
+        } else if (tab !== "swap") {
+          go("swap");
+        } else {
+          tg.close?.();
+        }
+      });
+    }
+  } catch (error) {
+    console.warn("Telegram interface initialization failed:", error);
+    try { tg.expand?.(); } catch { /* клиент без поддержки expand */ }
+  }
+}
+
+initTelegramChrome();
 const wanted = Number(new URLSearchParams(location.search).get("order"));
 refresh().then(() => {
   if (!wanted || !S) return;
