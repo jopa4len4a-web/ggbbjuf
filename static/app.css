@@ -54,3 +54,35 @@ nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));left:12px;rig
  .debtor-actions{flex-direction:column}
  .debtor-actions button{width:100%;min-height:46px}
 }
+
+/* ===== Верхняя панель приложения ===== */
+.app-header{
+  position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  width:calc(100% - 32px);max-width:528px;margin:0 auto;padding:13px 0 15px;
+  border-bottom:1px solid transparent;
+  border-image:linear-gradient(90deg,transparent,#ffffff20 18%,#ffffff20 82%,transparent) 1;
+}
+.app-header:before{
+  content:"";position:absolute;left:8%;right:8%;top:-24px;height:76px;pointer-events:none;
+  background:radial-gradient(ellipse at center,#ffffff0b 0%,transparent 72%);filter:blur(8px);
+}
+.app-header .brand{position:relative;display:flex;align-items:center;gap:11px;min-width:0;font-size:inherit;letter-spacing:0}
+.app-header .mark{
+  width:43px;height:43px;flex:0 0 43px;border:1px solid #ffffff26;border-radius:14px;
+  object-fit:cover;background:#151519;box-shadow:0 5px 18px #0008;
+}
+.brand-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.brand-name{font-size:19px;line-height:1.05;font-weight:850;letter-spacing:-.7px;color:#f7f7f9}
+.brand-name span{color:#a7a7b0;font-weight:650}
+.brand-caption{font-size:9px;line-height:1.2;letter-spacing:2px;font-weight:750;color:#777780}
+.header-status{position:relative;display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:0 0 auto}
+.status-label{font-size:8px;letter-spacing:1.7px;font-weight:800;color:#666670}
+.app-header #status.pill{padding:6px 10px;font-size:10px;letter-spacing:.2px;border:1px solid #ffffff16;background:#ffffff0a}
+.app-header #status.pill.green{background:#103c253d;border-color:#1faa5b55}
+.app-header #status.pill.red{background:#48191e55;border-color:#e5484d55}
+@media(max-width:360px){
+  .app-header{width:calc(100% - 28px);padding:11px 0 13px}
+  .app-header .mark{width:39px;height:39px;flex-basis:39px;border-radius:12px}
+  .brand-name{font-size:17px}
+  .brand-caption{font-size:8px;letter-spacing:1.5px}
+}
