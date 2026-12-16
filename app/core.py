@@ -145,6 +145,45 @@ class Core(Perks):
         if not self.is_developer(user_id):
             raise Err("Доступно только разработчику")
 
+    def has_dev_corner(self, user_id) -> bool:
+        return self.is_developer(user_id) or bool(
+            self.db.one("SELECT 1 FROM dev_corner_access WHERE user_id=?", user_id))
+
+    def require_dev_corner(self, user_id):
+        if not self.has_dev_corner(user_id):
+            raise Err("Нет доступа к уголку кодера")
+
+    def dev_corner_users(self):
+        return self.db.all(
+            "SELECT a.user_id, COALESCE(NULLIF(u.username,''),a.username) username, "
+            "u.name, a.created FROM dev_corner_access a LEFT JOIN users u ON u.id=a.user_id "
+            "ORDER BY a.created DESC")
+
+    def grant_dev_corner(self, actor, username):
+        self.require_developer(actor)
+        name = self.clean_username(username)
+        user = self.db.one("SELECT id FROM users WHERE username=?", name)
+        if not user:
+            raise Err("Пользователь не найден. Пусть сначала откроет бота.")
+        if user["id"] == actor or self.is_developer(user["id"]):
+            raise Err("Разработчику отдельная выдача не нужна")
+        if self.db.one("SELECT 1 FROM dev_corner_access WHERE user_id=?", user["id"]):
+            raise Err("Скрытый уголок кодера уже выдан")
+        self.db.run("INSERT INTO dev_corner_access(user_id,username,granted_by,created) VALUES(?,?,?,?)",
+                    user["id"], name, actor, self.now())
+        self.dev_log(actor, "dev_corner_grant", f"выдан скрытый уголок кодера: @{name}")
+
+    def revoke_dev_corner(self, actor, username):
+        self.require_developer(actor)
+        name = self.clean_username(username)
+        row = self.db.one(
+            "SELECT user_id FROM dev_corner_access WHERE username=? OR user_id=("
+            "SELECT id FROM users WHERE username=?) LIMIT 1", name, name)
+        if not row:
+            raise Err("Пользователь со скрытым уголком кодера не найден")
+        self.db.run("DELETE FROM dev_corner_access WHERE user_id=?", row["user_id"])
+        self.dev_log(actor, "dev_corner_revoke", f"снят скрытый уголок кодера: @{name}")
+
     def require_account_manager(self, user_id):
         if self.role(user_id) != "owner" and not self.is_developer(user_id):
             raise Err("Доступно только владельцу или разработчику")
