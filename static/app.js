@@ -837,6 +837,12 @@ async function devLoadMsgs(read) {
   } catch (e) { toast(e.message, true); }
 }
 function devOpenChat(c) { devChat = c; devMsgs = []; devSig = ""; devStick = true; render(); devLoadMsgs(true); }
+function devOpenTelegramChat() {
+  if (!devChat?.username) return toast("У этого чата нет публичного юзернейма", true);
+  const url = "https://t.me/" + devChat.username.replace(/^@/, "");
+  if (tg?.openTelegramLink) tg.openTelegramLink(url);
+  else window.open(url, "_blank", "noopener");
+}
 function devBlob(m) {
   const key = `${devChat.id}:${m.id}`;
   if (!devBlobs.has(key)) devBlobs.set(key, devApi(`media?chat=${devChat.id}&msg=${m.id}`).then((r) => r.blob()).then((b) => URL.createObjectURL(b)));
@@ -912,6 +918,7 @@ function devChatCard() {
   const file = h("input", { type: "file", hidden: true, onchange: (e) => { devUpload(e.target.files[0]); e.target.value = ""; } });
   const send = async () => { const t = val("devmsg").trim(); if (t && await devSend(t)) { delete drafts.devmsg; render(); } };
   return card(h("div", { class: "dv-head" }, btn("‹ К чатам", "back", () => { devChat = null; devMsgs = []; render(); }), title(devChat.name),
+      devChat.username ? btn("Открыть в Telegram", "ghost", devOpenTelegramChat) : null,
       btn("↻", "ghost", () => devLoadMsgs(true), { "aria-label": "Обновить" })),
     box,
     kb ? h("div", { class: "dv-kb" }, kb.map((row) => h("div", { class: "dv-row" }, row.map((b) => btn(b.text, "dv-btn", () => b.type === "web_app" ? devOpenMiniApp(b.url) : devSend(b.text)))))) : null,
