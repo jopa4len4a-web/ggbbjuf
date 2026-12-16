@@ -874,7 +874,7 @@ function devMediaEl(m) {
 }
 function devOpenMiniApp(url) {
   if (!url) return toast("У кнопки нет ссылки", true);
-  if (/^https?:\\/\\/t\\.me\\//i.test(url) && tg?.openTelegramLink) tg.openTelegramLink(url);
+  if ((url.startsWith("https://t.me/") || url.startsWith("http://t.me/")) && tg?.openTelegramLink) tg.openTelegramLink(url);
   else if (tg?.openLink) tg.openLink(url);
   else window.open(url, "_blank", "noopener");
 }
