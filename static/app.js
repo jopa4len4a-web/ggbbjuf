@@ -1236,13 +1236,9 @@ function initTelegramChrome() {
     tg.setHeaderColor?.("#1a1a24");
     tg.setBackgroundColor?.("#050507");
 
-    // В полноэкранном режиме Telegram делает системную шапку прозрачной.
-    // В старых клиентах оставляем обычное разворачивание Mini App.
-    if (tg.isVersionAtLeast?.("8.0") && typeof tg.requestFullscreen === "function") {
-      if (!tg.isFullscreen) tg.requestFullscreen();
-    } else {
-      tg.expand?.();
-    }
+    // Оставляем обычную шапку Telegram: в fullscreen системные значки
+    // накладываются на контент приложения.
+    tg.expand?.();
 
     // Нативная стрелка Telegram: возвращает на главный экран,
     // а с главного экрана закрывает Mini App.
