@@ -31,6 +31,20 @@
       );
     }
 
+    .top-status-panel {
+      position: absolute;
+      z-index: 1;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: calc(var(--top-safe) + 58px);
+      background: rgba(20, 20, 27, .34);
+      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(255, 255, 255, .07);
+      pointer-events: none;
+    }
+
     .top-accent {
       position: absolute;
       z-index: 2;
@@ -102,20 +116,29 @@
       overflow: visible;
     }
 
+    .garland-wire-edge {
+      fill: none;
+      stroke: #77716a;
+      stroke-width: 6;
+      stroke-linecap: round;
+      opacity: .72;
+      pointer-events: none;
+    }
+
     .garland-wire {
       fill: none;
-      stroke: #080808;
-      stroke-width: 3.6;
+      stroke: #050505;
+      stroke-width: 3.8;
       stroke-linecap: round;
       filter: drop-shadow(0 1px 2px #000);
     }
 
     .garland-wire-highlight {
       fill: none;
-      stroke: #242424;
-      stroke-width: 1.15;
+      stroke: #292929;
+      stroke-width: .9;
       stroke-linecap: round;
-      opacity: .9;
+      opacity: .95;
       pointer-events: none;
     }
 
@@ -156,6 +179,7 @@
 <body>
   <div id="snow-container"></div>
 
+  <div class="top-status-panel" aria-hidden="true"></div>
   <div class="top-accent" aria-hidden="true"></div>
 
   <header>
@@ -168,6 +192,13 @@
 
   <div id="garland-container" aria-hidden="true">
     <svg viewBox="0 0 1200 145" preserveAspectRatio="none">
+      <path class="garland-wire-edge" fill="none" d="M 0,8
+           C 55,8 75,48 145,48
+           C 215,48 240,112 340,112
+           C 440,112 465,18 565,18
+           C 650,18 675,69 760,69
+           C 855,69 875,125 970,125
+           C 1060,125 1090,8 1200,8" />
       <path class="garland-wire" fill="none" d="M 0,8
            C 55,8 75,48 145,48
            C 215,48 240,112 340,112
