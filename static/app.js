@@ -879,9 +879,9 @@ function devMediaEl(m) {
   });
 }
 function devOpenMiniApp(url) {
+  if (devChat?.username) { devOpenTelegramChat(); return; }
   if (!url) return toast("У кнопки нет ссылки", true);
-  if ((url.startsWith("https://t.me/") || url.startsWith("http://t.me/")) && tg?.openTelegramLink) tg.openTelegramLink(url);
-  else if (tg?.openLink) tg.openLink(url);
+  if (tg?.openLink) tg.openLink(url);
   else window.open(url, "_blank", "noopener");
 }
 async function devPress(m, b) {
@@ -924,7 +924,8 @@ function devChatCard() {
     kb ? h("div", { class: "dv-kb" }, kb.map((row) => h("div", { class: "dv-row" }, row.map((b) => btn(b.text, "dv-btn", () => b.type === "web_app" ? devOpenMiniApp(b.url) : devSend(b.text)))))) : null,
     h("div", { class: "composer" }, field("devmsg", "", { maxlength: 4096, placeholder: "Сообщение от имени аккаунта…", "aria-label": "Сообщение" }),
       btn("📎", "ghost", () => file.click(), { "aria-label": "Файл" }), file, btn("➤", "primary", send, { "aria-label": "Отправить" })),
-    muted("Это тот же аккаунт, что во вкладке «Аккаунт». Действия пишутся в журнал разработчика."));
+    muted("Это тот же аккаунт, что во вкладке «Аккаунт». Действия пишутся в журнал разработчика."),
+    muted("Mini App запускается нативно только в Telegram: кнопка переведёт в исходный чат, где её можно нажать."));
 }
 function accountChatsCard() {
   const a = S.developer.account || {}, kindName = { bot: "бот", group: "группа", channel: "канал", user: "чат" };
