@@ -1233,8 +1233,8 @@ function initTelegramChrome() {
 
   try {
     tg.ready?.();
-    tg.setHeaderColor?.("#0b0b0d");
-    tg.setBackgroundColor?.("#0b0b0d");
+    tg.setHeaderColor?.("#1a1a24");
+    tg.setBackgroundColor?.("#050507");
 
     // В полноэкранном режиме Telegram делает системную шапку прозрачной.
     // В старых клиентах оставляем обычное разворачивание Mini App.
