@@ -1195,7 +1195,7 @@ function adminScreen() {
     ["operations", "Управление", "operations"],
     ["tools", "Инструменты", "tools"]
   ] : [];
-  if (S.developer) tabs.push(["developer", "Уголок кодера", "developer"]);
+  if (S.developer && !S.developer.corner_only) tabs.push(["developer", "Уголок кодера", "developer"]);
   if (!tabs.some(([key]) => key === adminTab)) adminTab = tabs[0]?.[0] || "developer";
   const screens = {
     orders: () => orderList(S.admin.orders, "staff"),
