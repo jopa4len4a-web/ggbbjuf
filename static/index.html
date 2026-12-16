@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="/static/giveaway.css?v=1">
   <link rel="stylesheet" href="/static/polish.css?v=1">
 
-  <script src="/static/app.js?v=16" defer></script>
+  <script src="/static/app.js?v=17" defer></script>
   <script src="/static/giveaway.js?v=1" defer></script>
   <script src="/static/card.js?v=1" defer></script>
   <script src="/static/forward.js?v=1" defer></script>
@@ -104,10 +104,11 @@
 
     .garland-wire-edge {
       fill: none;
-      stroke: #77716a;
-      stroke-width: 6;
+      stroke: #8b8174;
+      stroke-width: 7;
       stroke-linecap: round;
-      opacity: .72;
+      opacity: .95;
+      filter: drop-shadow(0 1px 2px #000);
       pointer-events: none;
     }
 
@@ -177,6 +178,13 @@
 
   <div id="garland-container" aria-hidden="true">
     <svg viewBox="0 0 1200 145" preserveAspectRatio="none">
+      <path class="garland-wire-edge" fill="none" d="M 0,8
+           C 55,8 75,48 145,48
+           C 215,48 240,112 340,112
+           C 440,112 465,18 565,18
+           C 650,18 675,69 760,69
+           C 855,69 875,125 970,125
+           C 1060,125 1090,8 1200,8" />
       <path class="garland-wire-edge" fill="none" d="M 0,8
            C 55,8 75,48 145,48
            C 215,48 240,112 340,112
