@@ -929,13 +929,52 @@ function devChatCard() {
 }
 function accountChatsCard() {
   const a = S.developer.account || {}, kindName = { bot: "бот", group: "группа", channel: "канал", user: "чат" };
-  if (!a.connected) return card(title("💬 Чаты аккаунта"), muted("Сначала подключите аккаунт (карточка «Аккаунт для чеков» выше или вкладка «Аккаунт»)."));
+  if (!a.connected) return card(title("💬 Чаты аккаунта"), muted(S.developer?.corner_only
+    ? "Подключённый аккаунт для чатов пока не настроен разработчиком."
+    : "Сначала подключите аккаунт (карточка «Аккаунт для чеков» выше или вкладка «Аккаунт»)."));
   if (devChat) return devChatCard();
   if (devChats === null) devLoadChats();
   return card(h("div", { class: "dv-head" }, title("💬 Чаты аккаунта"), btn("↻", "ghost", devLoadChats, { "aria-label": "Обновить" })),
     muted(`Аккаунт ${a.name}: тот же, что во вкладке «Аккаунт»`),
     devChats === null ? muted("Загрузка…") : devChats.length ? devChats.map((c) => h("div", { class: "line", onclick: () => devOpenChat(c) },
       h("div", {}, h("b", {}, c.name), muted((kindName[c.kind] || c.kind) + (c.last ? " · " + c.last : ""))), c.unread ? pill(String(c.unread), "amber") : null)) : muted("Диалогов нет"));
+}
+
+function devCornerAccessCards() {
+  const access = S.developer.corner_access || [];
+  const grant = async () => {
+    const username = val("dev_corner_grant").trim();
+    if (!username) return toast("Укажите @username", true);
+    if (!await ask(`Выдать ${username} скрытый уголок кодера? Он получит доступ к чатам подключённого аккаунта.`)) return;
+    if (await act("dev.corner_grant", { username }, "Скрытый уголок кодера выдан")) {
+      delete drafts.dev_corner_grant;
+      render();
+    }
+  };
+  const revoke = async (username) => {
+    if (!await ask(`Убрать скрытый уголок кодера у @${username}?`)) return;
+    act("dev.corner_revoke", { username }, "Скрытый уголок кодера убран");
+  };
+  return [
+    card(title("Дать скрытый уголок кодера"),
+      muted("Выдаёт только доступ к уголку с чатами подключённого аккаунта. Админские права не добавляются."),
+      field("dev_corner_grant", "Юзернейм", { placeholder: "@username", maxlength: 33 }),
+      btn("Выдать скрытый доступ", "primary wide", grant)),
+    card(title("Убрать скрытый уголок кодера"),
+      access.length ? access.map((a) => h("div", { class: "between kv" },
+        h("div", {}, "@" + a.username, muted((a.name || "Пользователь") + " · ID " + a.user_id)),
+        btn("Убрать", "red", () => revoke(a.username)))) : muted("Скрытый доступ никому не выдан."),
+      field("dev_corner_remove", "Юзернейм", { placeholder: "@username", maxlength: 33 }),
+      btn("Убрать доступ по юзернейму", "ghost wide", async () => {
+        const username = val("dev_corner_remove").trim();
+        if (!username) return toast("Укажите @username", true);
+        if (!await ask(`Убрать скрытый уголок кодера у ${username}?`)) return;
+        if (await act("dev.corner_revoke", { username }, "Скрытый уголок кодера убран")) {
+          delete drafts.dev_corner_remove;
+          render();
+        }
+      }))
+  ];
 }
 
 function developerScreen() {
@@ -963,6 +1002,7 @@ function developerScreen() {
         if (!await ask(`Выдать ${val("dev_owner")} полные права: деньги, чеки, аккаунт, админы?`)) return;
         if (await act("dev.grant", { username: val("dev_owner") }, "Главная админка выдана")) { delete drafts.dev_owner; render(); }
       })),
+    ...devCornerAccessCards(),
     devAdminCard(),
     devAccountCard(),
     chequeHistoryScanCard(),
@@ -1188,7 +1228,8 @@ function render() {
   const focus = document.activeElement?.dataset?.key, pos = focus ? document.activeElement.selectionStart : null;
   const status = document.getElementById("status");
   status.textContent = S.open ? "Работаем" : "Закрыто"; status.className = "pill live " + (S.open ? "green" : "red");
-  if (tab === "admin" && !S.admin && !S.developer) tab = "swap";
+  if (tab === "admin" && !S.admin && (!S.developer || S.developer.corner_only)) tab = "swap";
+  if (tab === "devcorner" && !S.developer?.corner_only) tab = "swap";
   if (tab === "bonus" && !S.referral) tab = "swap";
   if (tab === "giveaway" && !S.giveaway) tab = "swap";
   let content;
@@ -1203,7 +1244,8 @@ function render() {
       bonus: bonusScreen, 
       profile: profileScreen, 
       giveaway: giveawayClientScreen,
-      orders: () => orderList(S.orders, "client"), 
+      orders: () => orderList(S.orders, "client"),
+      devcorner: () => [accountChatsCard()],
       admin: adminScreen 
     }[tab]();
   }
@@ -1218,7 +1260,8 @@ function render() {
   const items = [["swap", "swap", "Обмен"], ["deposit", "plus", "Пополнить"], ["orders", "list", "Заявки"]];
   if (S.referral) items.push(["bonus", "gift", "Бонусы"]);
   items.push(["profile", "user", "Профиль"]);
-  if (S.admin || S.developer) items.push(["admin", "gear", "Админ"]);
+  if (S.admin || (S.developer && !S.developer.corner_only)) items.push(["admin", "gear", "Админ"]);
+  if (S.developer?.corner_only) items.push(["devcorner", "code", "Уголок"]);
   nav.hidden = false;
   nav.replaceChildren(...items.map(([k, glyph, name]) => h("button", { type: "button", class: k === tab ? "on" : "", onclick: () => go(k) }, icon(glyph), h("span", {}, name))));
   if (focus) {
@@ -1288,7 +1331,7 @@ refresh().then(() => {
   tab = staff ? "admin" : "orders"; openOrder = { id: wanted, mode: staff ? "staff" : "client" }; render();
 });
 setInterval(tick, 1000);
-setInterval(() => { if (devChat && !document.hidden && tab === "admin" && adminTab === "developer") devLoadMsgs(false); }, 4000);
+setInterval(() => { if (devChat && !document.hidden && (tab === "devcorner" || (tab === "admin" && adminTab === "developer"))) devLoadMsgs(false); }, 4000);
 setInterval(() => { if (!document.hidden && !busy) refresh(); }, 4000);
 
 // ---------- ЗИМНЯЯ ТЕМА: ГЕНЕРАЦИЯ СНЕГА ----------
