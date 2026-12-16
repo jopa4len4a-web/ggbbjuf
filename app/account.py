@@ -479,7 +479,7 @@ class Account:
             text = (getattr(last, "message", "") or "") if last else ""
             if last and not text and getattr(last, "media", None):
                 text = "[медиа]"
-            out.append({"id": d.id, "name": d.name or "(без названия)", "kind": kind, "unread": d.unread_count,
+            out.append({"id": d.id, "name": d.name or "(без названия)", "username": getattr(d.entity, "username", None) or "", "kind": kind, "unread": d.unread_count,
                         "last": text[:120], "date": int(d.date.timestamp()) if d.date else 0})
         return out
 
