@@ -1222,7 +1222,6 @@ function adminScreen() {
     ["operations", "Управление", "operations"],
     ["tools", "Инструменты", "tools"]
   ] : [];
-  if (S.user?.role === "owner") tabs.push(["risk", "Плохие реквизиты", "shield-alert"]);
   if (S.user?.role === "owner") tabs.push(["risk", "Плохие реквизиты", "tools"]);
   if (S.developer && !S.developer.corner_only) tabs.push(["developer", "Уголок кодера", "developer"]);
   if (!tabs.some(([key]) => key === adminTab)) adminTab = tabs[0]?.[0] || "developer";
