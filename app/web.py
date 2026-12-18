@@ -115,6 +115,7 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
                     totals=db.one("SELECT COUNT(*) users, COALESCE(SUM(balance),0) balance FROM users"),
                     turnover=db.one("SELECT COALESCE(SUM(usd),0) amount FROM orders WHERE status='done'")["amount"],
                     debtors=core.debtors(),
+                    bad_requisites=core.bad_requisites(),
                     giveaway=giveaway,
                     giveaway_stages=core.giveaway_stages(giveaway["id"]) if giveaway else [],
                     giveaway_winners=core.giveaway_winners(),
@@ -152,6 +153,10 @@ def create_app(core, deposits, account, lifespan=None, bot=None, wallet=None):
             await core.give(uid, num(), body.get("amount"), body.get("excess") is True)
         elif name == "order.check_pay":
             return {"amount": core.check_amount(uid, num(), body.get("amount"), body.get("excess") is True)}
+        elif name == "admin.bad_requisite_add":
+            core.add_bad_requisite(uid, body.get("kind"), body.get("value"), body.get("note"))
+        elif name == "admin.bad_requisite_delete":
+            core.delete_bad_requisite(uid, num())
         elif name == "admin.debt_clear":
             core.clear_debt(uid, body.get("user"), body.get("amount"))
         elif name == "admin.debt_charge":
