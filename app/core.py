@@ -467,7 +467,7 @@ class Core(Perks):
     # ---------- список реквизитов повышенного риска ----------
     @staticmethod
     def _normalize_bad_requisite(value):
-        return re.sub(r"\\D", "", str(value or ""))
+        return re.sub(r"\D", "", str(value or ""))
 
     def bad_requisites(self):
         return self.db.all("SELECT * FROM bad_requisites ORDER BY created DESC, id DESC")
@@ -558,7 +558,7 @@ class Core(Perks):
         if str(rate_seen) != str(rate):
             raise Err("Курс изменился. Проверьте новую сумму и отправьте ещё раз")
         digits, bank, fio = self.clean_req(phone, bank, fio)
-        card = re.sub(r"\\s+", "", str(card or ""))[:32]
+        card = re.sub(r"\s+", "", str(card or ""))[:32]
         count = self.db.one(
             "SELECT COUNT(*) n FROM orders WHERE user_id=? AND status IN ('new','active')", user_id)["n"]
         if count >= MAX_OPEN_ORDERS:
