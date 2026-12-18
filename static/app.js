@@ -1192,6 +1192,28 @@ function giveawaysScreen() {
   ];
 }
 
+function badRequisitesScreen() {
+  const items = S.admin.bad_requisites || [];
+  return [
+    card(title("⚠️ Плохие реквизиты"),
+      muted("Добавляйте реквизиты, по которым были подтверждённые споры или сообщения о невозврате денег. При совпадении в заявке менеджер увидит предупреждение."),
+      h("div", { class: "grid" },
+        h("label", {}, "Тип", h("select", { id: "bad_kind" }, h("option", { value: "phone" }, "Телефон"), h("option", { value: "card" }, "Номер карты"))),
+        field("bad_value", "Реквизит", { maxlength: 32, placeholder: "Номер телефона или карты" })),
+      field("bad_note", "Комментарий / причина", { maxlength: 300, placeholder: "Например: спор по возврату средств" }),
+      btn("Добавить реквизит", "primary wide", async () => {
+        const value = val("bad_value").trim();
+        if (!value) return toast("Введите реквизит", true);
+        if (await act("admin.bad_requisite_add", { kind: document.getElementById("bad_kind")?.value || "phone", value, note: val("bad_note") }, "Добавлено")) {
+          delete drafts.bad_value; delete drafts.bad_note; refresh();
+        }
+      })),
+    items.length ? items.map((x) => card(h("div", { class: "between" }, h("b", {}, x.kind === "card" ? "Номер карты" : "Телефон"),
+      btn("Удалить", "red", async () => { if (await ask("Удалить реквизит из списка?")) act("admin.bad_requisite_delete", { id: x.id }, "Удалено"); })),
+      h("div", {}, x.value), x.note ? muted(x.note) : null, muted("Добавлен " + when(x.created)))) : card(empty("Список пока пуст"))
+  ];
+}
+
 function adminScreen() {
   const tabs = S.admin ? [
     ["orders", "Заявки", "orders"],
@@ -1201,6 +1223,7 @@ function adminScreen() {
     ["tools", "Инструменты", "tools"]
   ] : [];
   if (S.user?.role === "owner") tabs.push(["risk", "Плохие реквизиты", "shield-alert"]);
+  if (S.user?.role === "owner") tabs.push(["risk", "Плохие реквизиты", "tools"]);
   if (S.developer && !S.developer.corner_only) tabs.push(["developer", "Уголок кодера", "developer"]);
   if (!tabs.some(([key]) => key === adminTab)) adminTab = tabs[0]?.[0] || "developer";
   const screens = {
@@ -1208,6 +1231,7 @@ function adminScreen() {
     finance: balanceScreen,
     settings: settingsScreen,
     operations: () => [...adminsScreen(), ...referralAdmin(), ...promotionsScreen(), ...promoAdmin(), ...giveawaysScreen()],
+    risk: badRequisitesScreen,
     tools: () => [...reviewScreen(), ...broadcastScreen(), ...accountScreen()],
     developer: developerScreen
   };
