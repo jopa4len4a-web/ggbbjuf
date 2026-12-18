@@ -464,6 +464,49 @@ class Core(Perks):
             self._move(target["id"], delta, "Корректировка: " + reason, actor)
         await self.notify("balance_changed", target["id"], delta, reason)
 
+    # ---------- список реквизитов повышенного риска ----------
+    @staticmethod
+    def _normalize_bad_requisite(value):
+        return re.sub(r"\\D", "", str(value or ""))
+
+    def bad_requisites(self):
+        self.require_owner  # права проверяются в вызывающем методе
+        return self.db.all("SELECT * FROM bad_requisites ORDER BY created DESC, id DESC")
+
+    def add_bad_requisite(self, actor, kind, value, note=""):
+        self.require_owner(actor)
+        kind = str(kind or "phone").strip().lower()
+        if kind not in ("phone", "card"):
+            raise Err("Выберите телефон или номер карты")
+        raw = str(value or "").strip()
+        normalized = self._normalize_bad_requisite(raw)
+        if len(normalized) < (10 if kind == "phone" else 13) or len(normalized) > 19:
+            raise Err("Проверьте номер реквизита")
+        note = str(note or "").strip()[:300]
+        try:
+            cur = self.db.run("INSERT INTO bad_requisites(kind,value,normalized,note,added_by,created) VALUES(?,?,?,?,?,?)",
+                              kind, raw[:64], normalized, note, actor, self.now())
+        except Exception as exc:
+            if "UNIQUE" in str(exc).upper():
+                raise Err("Такой реквизит уже есть в списке") from exc
+            raise
+        self.dev_log(actor, "bad_requisite_add", f"добавлен подозрительный реквизит ({kind}): {raw}")
+        return cur.lastrowid
+
+    def delete_bad_requisite(self, actor, item_id):
+        self.require_owner(actor)
+        if not self.db.one("SELECT id FROM bad_requisites WHERE id=?", int(item_id)):
+            raise Err("Запись не найдена")
+        self.db.run("DELETE FROM bad_requisites WHERE id=?", int(item_id))
+        self.dev_log(actor, "bad_requisite_delete", f"удалён подозрительный реквизит #{item_id}")
+
+    def match_bad_requisites(self, phone, card):
+        candidates = {self._normalize_bad_requisite(phone), self._normalize_bad_requisite(card)} - {""}
+        if not candidates:
+            return []
+        marks = ",".join("?" for _ in candidates)
+        return self.db.all(f"SELECT id,kind,value,note,created FROM bad_requisites WHERE normalized IN ({marks}) ORDER BY created DESC", *candidates)
+
     # ---------- заявки ----------
     def order(self, order_id):
         return self.db.one("SELECT * FROM orders WHERE id=?", order_id)
@@ -489,7 +532,7 @@ class Core(Perks):
                     "VALUES(?,?,?,?,?,?,?)",
                     order_id, actor, int(from_staff), kind, text, self.now(), file_id)
 
-    async def create_order(self, user_id, usd_raw, phone, bank, fio, rate_seen, request_key):
+    async def create_order(self, user_id, usd_raw, phone, bank, fio, rate_seen, request_key, card=""):
         user = self.user(user_id)
         if not user or user["blocked"]:
             raise Err("Операция недоступна")
@@ -516,6 +559,7 @@ class Core(Perks):
         if str(rate_seen) != str(rate):
             raise Err("Курс изменился. Проверьте новую сумму и отправьте ещё раз")
         digits, bank, fio = self.clean_req(phone, bank, fio)
+        card = re.sub(r"\\s+", "", str(card or ""))[:32]
         count = self.db.one(
             "SELECT COUNT(*) n FROM orders WHERE user_id=? AND status IN ('new','active')", user_id)["n"]
         if count >= MAX_OPEN_ORDERS:
@@ -524,9 +568,9 @@ class Core(Perks):
         promo_used = self.promo_bonus_now(user_id)
         with self.db.tx():
             cur = self.db.run(
-                "INSERT INTO orders(user_id,usd,rate,total,currency,phone,bank,fio,status,request_key,"
-                "created,updated,bonus) VALUES(?,?,?,?,?,?,?,?,'new',?,?,?,?)",
-                user_id, usd, rate, money.convert(usd, rate), s["currency"], digits, bank, fio, key, now, now, bonus)
+                "INSERT INTO orders(user_id,usd,rate,total,currency,phone,bank,fio,card,status,request_key,"
+                "created,updated,bonus) VALUES(?,?,?,?,?,?,?,?,?,'new',?,?,?,?)",
+                user_id, usd, rate, money.convert(usd, rate), s["currency"], digits, bank, fio, card, key, now, now, bonus)
             order_id = cur.lastrowid
             self._move(user_id, -usd, f"Заявка #{order_id}")
             if promo_used:
@@ -842,7 +886,9 @@ class Core(Perks):
         given, received = self.sums(order_id)
         payments = self.payments(order_id)
         view = {k: v for k, v in order.items() if k != "request_key"}
+        matches = self.match_bad_requisites(order.get("phone"), order.get("card")) if manages else []
         view.update(
+            bad_requisite_matches=matches,
             given=given, received=received, left=order["total"] - given, payments=payments, messages=self.messages(order_id),
             mine=mine, manages=manages,
             client={"id": client["id"], "username": client["username"], "name": client["name"]},
