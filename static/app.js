@@ -643,8 +643,13 @@ function orderScreen(o, mode) {
         if (await ask("Отменять выплату можно, только если деньги НЕ отправлялись. Отменить?")) act("payment.void", { id: p.id }, "Выплата отменена");
       }) : null));
   }
+  if (staff && o.bad_requisite_matches?.length) {
+    out.push(card(title("⚠️ ВНИМАНИЕ: ПОДОЗРИТЕЛЬНЫЙ РЕКВИЗИТ"),
+      h("div", { class: "notice danger" }, "Этот реквизит ранее фигурировал в сообщениях о финансовых спорах или невозврате денежных средств. Проверьте заявку перед продолжением обработки."),
+      o.bad_requisite_matches.map((x) => h("div", { class: "kv" }, h("b", {}, x.kind === "card" ? "Номер карты" : "Телефон"), x.value, x.note ? muted(x.note) : null))));
+  }
   out.push(card(title("📱 Реквизиты"),
-    staff ? [copyRow("Телефон", o.phone), copyRow("Банк", o.bank), copyRow("ФИО", o.fio)] : [kv("Телефон", o.phone), kv("Банк", o.bank), kv("ФИО", o.fio)],
+    staff ? [copyRow("Телефон", o.phone), copyRow("Банк", o.bank), copyRow("ФИО", o.fio), o.card ? copyRow("Карта", o.card) : null] : [kv("Телефон", o.phone), kv("Банк", o.bank), kv("ФИО", o.fio), o.card ? kv("Карта", o.card) : null],
     staff ? kv("Клиент", `${who(o.client)} (${o.client.id})`) : null,
     staff && o.manager ? kv("Менеджер", who(o.manager)) : null));
   if (staff && o.status === "new") {
