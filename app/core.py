@@ -470,7 +470,6 @@ class Core(Perks):
         return re.sub(r"\\D", "", str(value or ""))
 
     def bad_requisites(self):
-        self.require_owner  # права проверяются в вызывающем методе
         return self.db.all("SELECT * FROM bad_requisites ORDER BY created DESC, id DESC")
 
     def add_bad_requisite(self, actor, kind, value, note=""):
