@@ -246,6 +246,12 @@ class Bot:
         """В чате сотрудника всегда одна актуальная карточка сделки."""
         await self.purge(order["id"], chat_id, "card")
         text = (headline + "\n\n" if headline else "") + self.order_card(order)
+        matches = self.core.match_bad_requisites(order.get("phone"), order.get("card"))
+        if matches:
+            details = "\n".join("• " + esc(x["value"]) + (" — " + esc(x["note"]) if x.get("note") else "") for x in matches)
+            text += ("\n\n⚠️ <b>ВНИМАНИЕ: ПОДОЗРИТЕЛЬНЫЙ РЕКВИЗИТ</b>\n"
+                     "Реквизит совпадает со списком повышенного риска. По нему ранее отмечались финансовые споры или сообщения о невозврате средств. Проверьте заявку перед продолжением.\n"
+                     + details)
         await self.send(chat_id, text, self.staff_keyboard(order), order["id"], "card")
 
     # ---------- уведомления (вызываются из Core) ----------
